@@ -11,7 +11,7 @@
 // widget needs — job count and the next upcoming job.
 
 const BEER_LINE_CAL = "f2nn520vkuublps8kegfbg45ts@group.calendar.google.com";
-const NON_JOB_TITLE_PATTERNS = [/^B Shift \d+$/i, /^Vacation$/i, /^Hot tub maintenance/i];
+const NON_JOB_TITLE_PATTERNS = [/^B Shift \d+$/i, /^C Shift \d+$/i, /^Vacation$/i, /^Hot tub maintenance/i];
 
 export default async function handler(req, res) {
   if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
