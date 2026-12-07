@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.76";
+const APP_VERSION = "1.3.77";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -388,6 +388,15 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
   // days like unpaidAccounts, for the same reason.
   const [clientWebsites, setClientWebsites] = useState(() => {
     try { const s = localStorage.getItem("techportal_clientWebsites"); return s ? JSON.parse(s) : {}; } catch { return {}; }
+  });
+  // Hours/open-now status from the same Places lookup as clientWebsites,
+  // but deliberately NOT sheet-cached forever — unlike a website or phone
+  // number, hours can change (holiday closures, seasonal adjustments), so
+  // this is refreshed once per calendar day (see autoLookupWebsite) rather
+  // than looked up once per client ever. localStorage-only, keyed by the
+  // same client key, each entry stamped with the date it was fetched.
+  const [clientHours, setClientHours] = useState(() => {
+    try { const s = localStorage.getItem("techportal_clientHours"); return s ? JSON.parse(s) : {}; } catch { return {}; }
   });
   // Same shape/reasoning as clientWebsites, for a photo of the client's tap
   // tower taken in the field (rather than one dropped into the repo at
@@ -1043,7 +1052,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     const hasTab = (info.sheets || []).find(s => s.properties.title === CLIENT_SITES_SHEET_NAME);
     if (!hasTab) {
       await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + ":batchUpdate", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ requests: [{ addSheet: { properties: { title: CLIENT_SITES_SHEET_NAME } } }] }) });
-      await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A1:C1?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [["Client Key", "Client Name", "Website"]] }) });
+      await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A1:D1?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [["Client Key", "Client Name", "Website", "Phone"]] }) });
     }
   };
 
@@ -1141,14 +1150,14 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) return;
       await ensureClientSitesTab(sheetId);
-      const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:C", { headers: { Authorization: "Bearer " + token } });
+      const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:D", { headers: { Authorization: "Bearer " + token } });
       if (!res.ok) { dbg("❌ Client sites read failed: " + res.status, "error"); return; }
       const data = await res.json();
       const rows = data.values || [];
       const sites = {};
       rows.forEach((r, i) => {
         if (i === 0 || !r[0]) return; // header / blank key
-        sites[r[0]] = { name: r[1] || "", website: r[2] || "", _sheetRow: i + 1 };
+        sites[r[0]] = { name: r[1] || "", website: r[2] || "", phone: r[3] || "", _sheetRow: i + 1 };
       });
       setClientWebsites(sites);
       try { localStorage.setItem("techportal_clientWebsites", JSON.stringify(sites)); } catch {}
@@ -1158,30 +1167,30 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     }
   };
 
-  const saveClientWebsite = async (clientKey, clientName, website) => {
+  const saveClientWebsite = async (clientKey, clientName, website, phone) => {
     const token = accessTokenRef.current;
     if (!token || !clientKey) return;
     try {
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) return;
-      const row = [clientKey, clientName, website];
+      const row = [clientKey, clientName, website, phone || ""];
       let sheetRow = clientWebsites[clientKey]?._sheetRow;
       if (!sheetRow) {
         // Not yet known this session (new client, or added earlier this
         // session but not reloaded) — search by key so a second edit before
         // the next load doesn't append a duplicate row.
-        const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:C", { headers: { Authorization: "Bearer " + token } });
+        const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:D", { headers: { Authorization: "Bearer " + token } });
         const data = await res.json();
         const idx = (data.values || []).findIndex(r => r[0] === clientKey);
         if (idx !== -1) sheetRow = idx + 1;
       }
       if (sheetRow) {
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A" + sheetRow + ":C" + sheetRow + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A" + sheetRow + ":D" + sheetRow + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       } else {
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:C:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:D:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       }
       setClientWebsites(prev => {
-        const next = { ...prev, [clientKey]: { name: clientName, website, _sheetRow: sheetRow } };
+        const next = { ...prev, [clientKey]: { name: clientName, website, phone: phone || "", _sheetRow: sheetRow } };
         try { localStorage.setItem("techportal_clientWebsites", JSON.stringify(next)); } catch {}
         return next;
       });
@@ -1331,27 +1340,37 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     saveClientTapPhoto(key, existing.name, existing.photos, tapCount);
   };
 
-  // Auto-discovers a client's website via api/places.js (Google Places —
-  // business name + address in, website out) instead of requiring it be
-  // typed in by hand. Only runs once per client key: a null/empty result
-  // gets cached the same as a found one (so a client with no website isn't
-  // re-queried every day) UNLESS the lookup itself failed (network error or
-  // a non-OK Places status, e.g. Places API not enabled yet) — those are
-  // deliberately left unsaved so they retry on the next fresh load instead
-  // of permanently caching a bad "no website" answer from a config problem.
+  // Auto-discovers a client's website/phone/hours via api/places.js (Google
+  // Places — business name + address in, those fields out) instead of
+  // requiring any of it typed in by hand. Website/phone are sheet-cached
+  // forever like before (a null/empty result caches same as a found one,
+  // so a client with neither isn't re-queried every day) — but hours are
+  // NOT, since they can actually change (holidays, seasonal adjustments),
+  // so this now runs once per client PER CALENDAR DAY rather than once
+  // ever, re-saving website/phone too each time (cheap/idempotent) just to
+  // keep one lookup covering all three instead of running it twice.
+  // A failed lookup (network error or non-OK Places status, e.g. Places
+  // API not enabled yet) doesn't mark today as attempted, so it retries
+  // next time this effect re-runs instead of permanently caching a bad
+  // answer from a config problem.
   const autoLookupWebsite = async (job) => {
     const key = clientKeyFor(job.title);
     if (!key || !job.location) return;
-    if (clientWebsites[key] !== undefined) return; // already have an answer
-    if (websiteLookupAttemptedRef.current[key]) return; // already tried this session
-    websiteLookupAttemptedRef.current[key] = true;
+    const todayStr = new Date().toDateString();
+    if (websiteLookupAttemptedRef.current[key] === todayStr) return; // already tried today
     const cleanTitle = job.title.replace(/^(⚠️ MISSED - )+/, "").trim();
     try {
       const res = await fetch("/api/places?query=" + encodeURIComponent(cleanTitle + " " + job.location));
       const data = await res.json();
       if (!res.ok || data.error) { dbg("❌ Website lookup failed for " + cleanTitle + ": " + (data.error || res.status), "error"); return; }
+      websiteLookupAttemptedRef.current[key] = todayStr;
       const website = data.website || "";
-      await saveClientWebsite(key, cleanTitle, website);
+      await saveClientWebsite(key, cleanTitle, website, data.phone || "");
+      setClientHours(prev => {
+        const next = { ...prev, [key]: { hours: data.hours || null, openNow: data.openNow ?? null, fetchedDate: todayStr } };
+        try { localStorage.setItem("techportal_clientHours", JSON.stringify(next)); } catch {}
+        return next;
+      });
       dbg(website ? "🌐 Auto-found website for " + cleanTitle + ": " + website : "🌐 No website found for " + cleanTitle);
     } catch (e) {
       dbg("❌ Website auto-lookup error for " + cleanTitle + ": " + e.message, "error");
@@ -3623,6 +3642,9 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
               },
               onTogglePaid: () => handleTogglePaid(nid, job.title),
               website: clientWebsites[clientKeyFor(job.title)]?.website || "",
+              phone: clientWebsites[clientKeyFor(job.title)]?.phone || "",
+              hours: clientHours[clientKeyFor(job.title)]?.hours || null,
+              openNow: clientHours[clientKeyFor(job.title)]?.openNow ?? null,
               tapPhotoUrls: clientTapPhotos[clientKeyFor(job.title)]?.photos?.map(p => p.url) || [],
               onUploadTapPhoto: (files) => handleUploadClientTapPhoto(job.title, files),
               tapCount: clientTapPhotos[clientKeyFor(job.title)]?.tapCount ?? null,

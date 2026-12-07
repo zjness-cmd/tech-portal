@@ -45,6 +45,18 @@ function getLogoUrl(website) {
   return domain ? "https://unavatar.io/" + domain + "?fallback=false" : null;
 }
 
+// Google's weekday_text is 7 strings ordered Monday-first ("Monday: 9:00
+// AM – 10:00 PM", ...); Date.getDay() is Sunday-first (0-6), so this maps
+// one to the other and strips the day-name prefix since openNow already
+// tells the tech whether "today" means open or closed.
+function getTodayHoursLine(hours) {
+  if (!hours || !hours.length) return null;
+  const line = hours[(new Date().getDay() + 6) % 7];
+  if (!line) return null;
+  const sep = line.indexOf(": ");
+  return sep === -1 ? line : line.slice(sep + 2);
+}
+
 function getStreetViewUrl(location) {
   if (!location || !MAPS_API_KEY) return null;
   return "https://maps.googleapis.com/maps/api/streetview?" + new URLSearchParams({
@@ -78,7 +90,7 @@ export default function JobCard({
   job, location, status, checkedIn, checkedOut, completed, invoiceUrl,
   onCheckIn, onCheckOut, onComplete, onNavigate, onUndo, onInvoice, onTextInvoice, onMissed,
   isNearby, isAmbiguous, accessToken, onTimeUpdated, onNotesSaved, logSheetId,
-  paymentStatus, paymentMethod, onTogglePaid, website, onReschedule,
+  paymentStatus, paymentMethod, onTogglePaid, website, phone, hours, openNow, onReschedule,
   tapPhotoUrls: dynamicTapPhotoUrls, onUploadTapPhoto, tapCount, onUpdateTapCount,
 }) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -124,6 +136,7 @@ export default function JobCard({
   // logo, not a best-effort guess from a domain.
   const logoUrl = findClientLogo(job.title) || getLogoUrl(website);
   const showLogo = logoUrl && !logoFailed;
+  const todayHours = getTodayHoursLine(hours);
   // Reference photos of the client's actual tap tower/lines — shown
   // alongside Street View, not instead of it: Street View is for finding
   // the building, these are for what's on tap once you're there. Photos
@@ -379,6 +392,15 @@ export default function JobCard({
         )
       ),
       job.location && React.createElement("div", { style: s.cardMeta }, "📍 " + job.location),
+      (phone || todayHours) && React.createElement("div", { style: { ...s.cardMeta, display: "flex", gap: 10, flexWrap: "wrap" } },
+        phone && React.createElement("a", {
+          href: "tel:" + phone.replace(/[^\d+]/g, ""), onClick: e => e.stopPropagation(),
+          style: { color: "#185FA5", textDecoration: "none" },
+        }, "📞 " + phone),
+        todayHours && React.createElement("span", {
+          style: { color: openNow === false ? "#A32D2D" : openNow === true ? "#27500A" : "#666" },
+        }, "🕒 " + (openNow === false ? "Closed · " : openNow === true ? "Open · " : "") + todayHours)
+      ),
 
       // ── Street View + tap tower photos ───────────────────────────────────
       // No `capture` attribute on purpose — that forces straight to the
