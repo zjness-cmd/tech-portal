@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.77";
+const APP_VERSION = "1.3.78";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -2571,7 +2571,23 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
 
   const handleInvoice = (job) => {
     const nid = normalizeId(job.id);
-    setInvoiceJob({ ...job, checkInTime: checkedIn[nid] || null, checkOutTime: checkedOut[nid] || null });
+    const presetTaps = clientTapPhotos[clientKeyFor(job.title)]?.tapCount ?? null;
+    setInvoiceJob({ ...job, checkInTime: checkedIn[nid] || null, checkOutTime: checkedOut[nid] || null, presetTaps });
+  };
+  // Card-level "💰 Invoice" button (visible on every job, not gated behind
+  // Mark Complete like the slower JobDetailModal entry point) — pre-fills
+  // taps from the already-tracked tap count and skips straight past the
+  // Square-vs-Sheets choice screen to the Sheets flow, since that's what
+  // this quick path is for. Still lands on InvoiceModal's one confirm/edit
+  // screen rather than silently creating the invoice outright — the total
+  // comes from the price-per-tap typed in there, which this app has no
+  // reliable per-client source of truth for (a negotiated rate can differ
+  // from list pricing), so guessing it wrong and one-tap-sending it would
+  // risk invoicing a client for the wrong amount.
+  const handleQuickInvoice = (job) => {
+    const nid = normalizeId(job.id);
+    const presetTaps = clientTapPhotos[clientKeyFor(job.title)]?.tapCount ?? null;
+    setInvoiceJob({ ...job, id: nid, checkInTime: checkedIn[nid] || null, checkOutTime: checkedOut[nid] || null, presetTaps, quickInvoice: true });
   };
   const handleInvoiceClose = () => { setInvoiceJob(null); };
   const handleInvoiceCreated = (jobId, invoiceUrl) => {
@@ -3628,6 +3644,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
               onNavigate: () => handleNavigate(nid),
               onUndo: () => handleUndo(nid),
               onInvoice: () => handleInvoice({ ...job, id: nid }),
+              onQuickInvoice: () => handleQuickInvoice(job),
               onTextInvoice: () => handleTextInvoice(nid, job.title),
               onMissed: () => handleMissed(nid, job.title, job.location, job.calendarId, job.id),
               onReschedule: () => {

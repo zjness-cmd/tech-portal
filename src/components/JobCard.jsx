@@ -88,7 +88,7 @@ function timeStrToInput(timeStr) {
 
 export default function JobCard({
   job, location, status, checkedIn, checkedOut, completed, invoiceUrl,
-  onCheckIn, onCheckOut, onComplete, onNavigate, onUndo, onInvoice, onTextInvoice, onMissed,
+  onCheckIn, onCheckOut, onComplete, onNavigate, onUndo, onInvoice, onQuickInvoice, onTextInvoice, onMissed,
   isNearby, isAmbiguous, accessToken, onTimeUpdated, onNotesSaved, logSheetId,
   paymentStatus, paymentMethod, onTogglePaid, website, phone, hours, openNow, onReschedule,
   tapPhotoUrls: dynamicTapPhotoUrls, onUploadTapPhoto, tapCount, onUpdateTapCount,
@@ -526,6 +526,19 @@ export default function JobCard({
 
         showComplete &&
           React.createElement("button", { style: s.completeBtn, onClick: () => setShowCompleteChoice(true) }, "✅ Mark complete"),
+
+        // Direct one-tap path to a Sheets invoice — previously this only
+        // lived inside the job detail view, and only once the job was
+        // already marked complete, which was two steps of friction just to
+        // reach the "how much was charged" entry that's genuinely still
+        // needed (this app has no reliable per-client rate to assume).
+        // Pre-fills taps from the tap count already tracked on the card,
+        // skips the Square-vs-Sheets choice, and lands on one confirm/edit
+        // screen — not a silent auto-send.
+        invoiceUrl
+          ? React.createElement("a", { href: invoiceUrl, target: "_blank", rel: "noreferrer", style: s.viewInvoiceBtn, onClick: (e) => e.stopPropagation() }, "📄 View Invoice")
+          : onQuickInvoice &&
+            React.createElement("button", { style: s.invoiceBtn, onClick: onQuickInvoice }, "💰 Invoice"),
 
         showCompleteChoice_ &&
           React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },

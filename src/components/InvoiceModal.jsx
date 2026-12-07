@@ -10,9 +10,19 @@ const INVOICE_NAVY = { red: 0.09, green: 0.14, blue: 0.24 };
 export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreated, onPaymentStatusSaved }) {
   const checkInTime = job.checkInTime || null;
   const checkOutTime = job.checkOutTime || null;
-  const [step, setStep] = useState("type");
-  const [invoiceType, setInvoiceType] = useState(null);
-  const [taps, setTaps] = useState("");
+  // The job-card "💰 Invoice" quick-button (as opposed to the slower path
+  // via the job detail view) sets job.quickInvoice — skip straight past
+  // the Square-vs-Sheets choice to the Sheets details screen, and pre-fill
+  // taps from the tap count already tracked on the card (job.presetTaps),
+  // since re-typing a number this app already knows was most of the
+  // friction being removed here. Price-per-tap is deliberately NOT
+  // guessed/pre-filled — this app has no reliable per-client rate (a
+  // negotiated rate can differ from list pricing), so that one field
+  // still needs a quick manual entry rather than risking an invoice for
+  // the wrong amount.
+  const [step, setStep] = useState(job.quickInvoice ? "details" : "type");
+  const [invoiceType, setInvoiceType] = useState(job.quickInvoice ? "sheets" : null);
+  const [taps, setTaps] = useState(job.presetTaps != null ? String(job.presetTaps) : "");
   const [pricePerTap, setPricePerTap] = useState("");
   const [clientName, setClientName] = useState(job.title || "");
   const [searchQuery, setSearchQuery] = useState(job.title || "");
@@ -452,11 +462,11 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
             ),
             React.createElement("div", { style: styles.fieldGroup },
               React.createElement("label", { style: styles.fieldLabel }, "Number of taps"),
-              React.createElement("input", { style: styles.input, type: "number", min: "1", placeholder: "e.g. 10", value: taps, onChange: (e) => setTaps(e.target.value) })
+              React.createElement("input", { style: styles.input, type: "number", min: "1", placeholder: "e.g. 10", value: taps, autoFocus: !taps, onChange: (e) => setTaps(e.target.value) })
             ),
             React.createElement("div", { style: styles.fieldGroup },
               React.createElement("label", { style: styles.fieldLabel }, "Price per tap ($)"),
-              React.createElement("input", { style: styles.input, type: "number", min: "1", placeholder: "e.g. 15", value: pricePerTap, onChange: (e) => setPricePerTap(e.target.value) })
+              React.createElement("input", { style: styles.input, type: "number", min: "1", placeholder: "e.g. 15", value: pricePerTap, autoFocus: !!taps, onChange: (e) => setPricePerTap(e.target.value) })
             ),
             total && React.createElement("div", { style: styles.totalBox },
               React.createElement("span", { style: styles.totalLabel }, "Total"),
