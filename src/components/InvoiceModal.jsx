@@ -7,6 +7,29 @@ const TEMPLATE_ID = "1mk7ZUarysG0TTAYHlmJAfCjNXAXTWTzq-b6vtewW95c";
 // the pay button, and the Total amount so they match the brand mark.
 const INVOICE_NAVY = { red: 0.09, green: 0.14, blue: 0.24 };
 
+const PDF_EXPORT_PARAMS = "format=pdf&size=letter&portrait=true&fitw=true&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
+
+// Base64url of a UTF-8 string (Gmail API "raw" format, and RFC 2047
+// headers) — duplicated from QuoteGenerator.jsx's own copy rather than
+// shared, same reasoning as the pricing-math duplication documented in
+// CLAUDE.md: small enough that a shared module isn't worth it.
+function b64utf8(str, url) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const b64 = btoa(bin);
+  return url ? b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : b64;
+}
+
+// Plain (non-urlsafe) base64 of raw binary data, for the PDF attachment
+// part itself — the outer "raw" field is what needs the urlsafe encoding.
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
 export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreated, onPaymentStatusSaved }) {
   const checkInTime = job.checkInTime || null;
   const checkOutTime = job.checkOutTime || null;
@@ -43,6 +66,10 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   // standalone PWA Android builds instead of showing a dialog.
   const [emailPromptOpen, setEmailPromptOpen] = useState(false);
   const [emailInput, setEmailInput] = useState("");
+  // "" | "sending" | "sent" | "needs-permission" | "error:<message>" — same
+  // state-machine shape as QuoteGenerator.jsx's emailStatus, for the same
+  // "send straight from Gmail, with a mailto: fallback" flow.
+  const [emailStatus, setEmailStatus] = useState("");
 
   const total = taps && pricePerTap ? (parseFloat(taps) * parseFloat(pricePerTap)).toFixed(2) : null;
   const now = new Date();
@@ -305,13 +332,25 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
     setSavingStatus(false);
   };
 
-  // Builds a pre-filled mailto: link, same structure as handleSendInvoice
-  // in Dashboard.jsx, but pointed at this Sheets invoice's own sheetUrl
-  // instead of an Unpaid Accounts entry.
-  const handleEmailInvoice = () => {
-    const email = emailInput.trim();
-    if (!email || !email.includes("@")) { setError("Enter a valid email address."); return; }
+  // Shared by downloadAsPdf and sendInvoiceEmail — exports the created
+  // Sheet as a PDF blob. The 3s wait gives Sheets a moment to actually
+  // apply the formatting/values batch-updated above before exporting;
+  // exporting immediately after creation can catch it mid-render and
+  // produce a PDF missing the pay-button styling or even some values.
+  const fetchInvoicePdfBlob = async () => {
+    await new Promise((r) => setTimeout(r, 3000));
+    const pdfUrl = "https://docs.google.com/spreadsheets/d/" + newSheetId + "/export?" + PDF_EXPORT_PARAMS;
+    const res = await fetch(pdfUrl, { headers: { Authorization: "Bearer " + accessToken } });
+    if (!res.ok) throw new Error("Could not export PDF");
+    return res.blob();
+  };
 
+  const invoicePdfFilename = () => monthName + " " + now.getFullYear() + " " + clientName + " Invoice.pdf";
+
+  // Mailto fallback (no PDF attachment — mailto: can't carry one) for when
+  // sending straight from Gmail fails, same recovery pattern as
+  // QuoteGenerator.jsx's "Open in mail app instead".
+  const openMailtoFallback = (email) => {
     const amountStr = "$" + total;
     const subject = "Invoice from " + INVOICE_BUSINESS.name;
     const body = [
@@ -336,26 +375,93 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
       INVOICE_BUSINESS.name,
       INVOICE_BUSINESS.phone,
     ].join("\n");
+    window.location.href = "mailto:" + encodeURIComponent(email) + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+  };
 
-    const mailto = "mailto:" + encodeURIComponent(email) + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
-    window.location.href = mailto;
-    setEmailPromptOpen(false);
-    setEmailInput("");
+  // Sends the invoice PDF as a real attachment from the signed-in Gmail
+  // account — the same gmail.send scope already granted for the Quote
+  // Generator's email button covers this too, attachments aren't a
+  // separate permission. Falls back to the mailto: link (sheet URL only,
+  // no attachment) on anything that looks like a missing-scope/permission
+  // error.
+  const sendInvoiceEmail = async () => {
+    const email = emailInput.trim();
+    if (!email || !email.includes("@")) { setError("Enter a valid email address."); return; }
+    setError(null);
+    setEmailStatus("sending");
+    try {
+      const blob = await fetchInvoicePdfBlob();
+      const pdfBase64 = arrayBufferToBase64(await blob.arrayBuffer());
+      const pdfFilename = invoicePdfFilename();
+
+      const subject = "Invoice from " + INVOICE_BUSINESS.name;
+      const bodyText = [
+        "Hi " + clientName + ",",
+        "",
+        "Here's your invoice for beer line cleaning service — see the attached PDF.",
+        "",
+        "Amount due: $" + total,
+        "",
+        "Pay online by card:",
+        INVOICE_SQUARE_PAY_URL,
+        "(enter invoice #" + invoiceNumber + " when prompted so it's matched to this invoice)",
+        "",
+        "Or mail a check to:",
+        INVOICE_BUSINESS.name,
+        INVOICE_BUSINESS.addr1,
+        INVOICE_BUSINESS.addr2,
+        "(please write invoice #" + invoiceNumber + " on the memo line)",
+        "",
+        "Thanks for your business!",
+        INVOICE_BUSINESS.name,
+        INVOICE_BUSINESS.phone,
+      ].join("\n");
+
+      const boundary = "techportal_invoice_" + Date.now();
+      const mime = [
+        "To: " + email,
+        "Subject: =?UTF-8?B?" + b64utf8(subject) + "?=",
+        "MIME-Version: 1.0",
+        "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"",
+        "",
+        "--" + boundary,
+        "Content-Type: text/plain; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        b64utf8(bodyText).replace(/.{76}/g, "$&\r\n"),
+        "",
+        "--" + boundary,
+        "Content-Type: application/pdf; name=\"" + pdfFilename + "\"",
+        "Content-Disposition: attachment; filename=\"" + pdfFilename + "\"",
+        "Content-Transfer-Encoding: base64",
+        "",
+        pdfBase64.replace(/.{76}/g, "$&\r\n"),
+        "--" + boundary + "--",
+      ].join("\r\n");
+
+      const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ raw: b64utf8(mime, true) }),
+      });
+      if (r.status === 401 || r.status === 403) throw new Error("needs-permission");
+      if (!r.ok) throw new Error("Gmail send failed (" + r.status + ")");
+
+      setEmailStatus("sent");
+    } catch (e) {
+      setEmailStatus(e.message === "needs-permission" ? "needs-permission" : "error:" + (e.message || "Couldn't send"));
+    }
   };
 
   const downloadAsPdf = async () => {
     if (!newSheetId) return;
     setDownloading(true);
     try {
-      await new Promise((r) => setTimeout(r, 3000));
-      const pdfUrl = "https://docs.google.com/spreadsheets/d/" + newSheetId + "/export?format=pdf&size=letter&portrait=true&fitw=true&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
-      const res = await fetch(pdfUrl, { headers: { Authorization: "Bearer " + accessToken } });
-      if (!res.ok) throw new Error("Could not export PDF");
-      const blob = await res.blob();
+      const blob = await fetchInvoicePdfBlob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = monthName + " " + now.getFullYear() + " " + clientName + " Invoice.pdf";
+      a.download = invoicePdfFilename();
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -422,19 +528,35 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
             }, downloading ? "⏳ Generating PDF..." : "⬇️ Download as PDF"),
             sheetUrl && !emailPromptOpen && React.createElement("button", {
               style: { ...styles.openSheetBtn, background: "#fff", color: "#185FA5", border: "1px solid #185FA5", cursor: "pointer", display: "block", margin: "0 auto 12px", textAlign: "center" },
-              onClick: () => { setEmailInput(selectedCustomer?.email_address || ""); setEmailPromptOpen(true); },
+              onClick: () => { setEmailInput(selectedCustomer?.email_address || ""); setEmailPromptOpen(true); setEmailStatus(""); },
             }, "✉️ Email Invoice"),
             sheetUrl && emailPromptOpen && React.createElement("div", { style: styles.paymentSection },
-              React.createElement("div", { style: styles.paymentLabel }, "Client's email"),
-              React.createElement("input", {
-                style: styles.input, type: "email", inputMode: "email", autoFocus: true, placeholder: "customer@example.com",
-                value: emailInput, onChange: (e) => setEmailInput(e.target.value),
-                onKeyDown: (e) => { if (e.key === "Enter") handleEmailInvoice(); },
-              }),
-              React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 10 } },
-                React.createElement("button", { style: { ...styles.backBtn }, onClick: () => { setEmailPromptOpen(false); setEmailInput(""); } }, "Cancel"),
-                React.createElement("button", { style: styles.sendBtn, onClick: handleEmailInvoice }, "✉️ Open Email to Send")
-              )
+              emailStatus === "sent"
+                ? React.createElement("div", { style: { fontSize: 13, color: "#27500A", fontWeight: 500 } }, "✅ Sent to " + emailInput.trim() + " with the invoice PDF attached.")
+                : React.createElement(React.Fragment, null,
+                    React.createElement("div", { style: styles.paymentLabel }, "Client's email"),
+                    React.createElement("input", {
+                      style: styles.input, type: "email", inputMode: "email", autoFocus: true, placeholder: "customer@example.com",
+                      value: emailInput, onChange: (e) => setEmailInput(e.target.value),
+                      onKeyDown: (e) => { if (e.key === "Enter") sendInvoiceEmail(); },
+                      disabled: emailStatus === "sending",
+                    }),
+                    emailStatus === "needs-permission" && React.createElement("div", { style: { fontSize: 13, color: "#A32D2D", marginTop: 8 } },
+                      "TechPortal needs permission to send email. Sign out and back in, and approve sending email. ",
+                      React.createElement("button", { style: styles.linkBtn, onClick: () => openMailtoFallback(emailInput.trim()) }, "Open in mail app instead (no PDF attached)")
+                    ),
+                    emailStatus.startsWith("error:") && React.createElement("div", { style: { fontSize: 13, color: "#A32D2D", marginTop: 8 } },
+                      emailStatus.slice(6) + " ",
+                      React.createElement("button", { style: styles.linkBtn, onClick: () => openMailtoFallback(emailInput.trim()) }, "Open in mail app instead (no PDF attached)")
+                    ),
+                    React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 10 } },
+                      React.createElement("button", { style: { ...styles.backBtn }, onClick: () => { setEmailPromptOpen(false); setEmailInput(""); setEmailStatus(""); } }, "Cancel"),
+                      React.createElement("button", {
+                        style: { ...styles.sendBtn, opacity: emailStatus === "sending" ? 0.6 : 1 },
+                        disabled: emailStatus === "sending", onClick: sendInvoiceEmail,
+                      }, emailStatus === "sending" ? "Sending…" : "✉️ Send with PDF")
+                    )
+                  )
             ),
             React.createElement("button", { style: styles.doneBtn, onClick: onClose }, "Done")
           )
@@ -540,6 +662,7 @@ const styles = {
   searchResultEmail: { fontSize: 12, color: "#888" },
   selectedCustomer: { marginTop: 6, fontSize: 13, color: "#27500A", fontWeight: 500 },
   errorBox: { margin: "0 1.25rem 0.75rem", padding: "0.75rem", background: "#FCEBEB", borderRadius: 8, fontSize: 13, color: "#A32D2D" },
+  linkBtn: { background: "none", border: "none", padding: 0, color: "#185FA5", textDecoration: "underline", cursor: "pointer", fontSize: 13 },
   actionRow: { display: "flex", gap: 8, padding: "0.75rem 1.25rem 1.25rem" },
   backBtn: { padding: "10px 16px", background: "#f5f5f3", color: "#555", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13 },
   sendBtn: { flex: 1, padding: "10px 16px", background: "#185FA5", color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 600 },
