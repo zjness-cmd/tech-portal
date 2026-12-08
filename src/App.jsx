@@ -15,6 +15,11 @@ const SCOPES = [
   // to a mailto: link. Sessions that signed in before this scope was added
   // need to sign out/in once to grant it.
   "https://www.googleapis.com/auth/gmail.send",
+  // Read-only Contacts access — lets InvoiceModal search Google Contacts
+  // for a client's email instead of typing it in by hand. Sessions that
+  // signed in before this scope was added need to sign out/in once to
+  // grant it (same as the gmail.send scope above).
+  "https://www.googleapis.com/auth/contacts.readonly",
   "profile",
   "email",
 ].join(" ");

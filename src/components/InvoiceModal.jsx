@@ -30,7 +30,7 @@ function arrayBufferToBase64(buffer) {
   return btoa(bin);
 }
 
-export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreated, onPaymentStatusSaved }) {
+export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreated, onPaymentStatusSaved, onEmailSaved }) {
   const checkInTime = job.checkInTime || null;
   const checkOutTime = job.checkOutTime || null;
   // The job-card "💰 Invoice" quick-button (as opposed to the slower path
@@ -65,11 +65,50 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   // comment in Dashboard.jsx: prompt() silently no-ops on some installed/
   // standalone PWA Android builds instead of showing a dialog.
   const [emailPromptOpen, setEmailPromptOpen] = useState(false);
-  const [emailInput, setEmailInput] = useState("");
+  // Pre-filled from job.presetEmail when a prior invoice email send for
+  // this client was saved to the "Client Websites" sheet tab — same
+  // "don't re-type what we already know" reasoning as presetTaps above,
+  // and safe to auto-fill since it's never guessed, only ever an address
+  // that was actually used for a prior successful send.
+  const [emailInput, setEmailInput] = useState(job.presetEmail || "");
   // "" | "sending" | "sent" | "needs-permission" | "error:<message>" — same
   // state-machine shape as QuoteGenerator.jsx's emailStatus, for the same
   // "send straight from Gmail, with a mailto: fallback" flow.
   const [emailStatus, setEmailStatus] = useState("");
+  const [contactQuery, setContactQuery] = useState("");
+  const [contactResults, setContactResults] = useState([]);
+  const [contactSearching, setContactSearching] = useState(false);
+  const contactsWarmedRef = React.useRef(false);
+
+  // The People API's searchContacts endpoint only searches a locally-warmed
+  // cache on Google's side — it needs at least one connections.list call
+  // before it reliably returns results, otherwise searches on a "cold"
+  // account come back empty even for real contacts. Fire that warm-up once
+  // as soon as the modal opens, so it's long done by the time the tech
+  // reaches the email step further down the flow.
+  useEffect(() => {
+    if (contactsWarmedRef.current || !accessToken) return;
+    contactsWarmedRef.current = true;
+    fetch("https://people.googleapis.com/v1/people/me/connections?pageSize=1&personFields=emailAddresses", {
+      headers: { Authorization: "Bearer " + accessToken },
+    }).catch(() => {});
+  }, [accessToken]);
+
+  const searchGoogleContacts = async (query) => {
+    const q = query.trim();
+    if (!q) { setContactResults([]); return; }
+    setContactSearching(true);
+    try {
+      const res = await fetch("https://people.googleapis.com/v1/people:searchContacts?query=" + encodeURIComponent(q) + "&readMask=names,emailAddresses&pageSize=5", {
+        headers: { Authorization: "Bearer " + accessToken },
+      });
+      if (!res.ok) { setContactResults([]); return; }
+      const data = await res.json();
+      const people = (data.results || []).map(r => r.person).filter(p => p && p.emailAddresses && p.emailAddresses.length);
+      setContactResults(people);
+    } catch (e) { setContactResults([]); }
+    setContactSearching(false);
+  };
 
   const total = taps && pricePerTap ? (parseFloat(taps) * parseFloat(pricePerTap)).toFixed(2) : null;
   const now = new Date();
@@ -448,6 +487,7 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
       if (!r.ok) throw new Error("Gmail send failed (" + r.status + ")");
 
       setEmailStatus("sent");
+      if (onEmailSaved) onEmailSaved(email);
     } catch (e) {
       setEmailStatus(e.message === "needs-permission" ? "needs-permission" : "error:" + (e.message || "Couldn't send"));
     }
@@ -528,15 +568,36 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
             }, downloading ? "⏳ Generating PDF..." : "⬇️ Download as PDF"),
             sheetUrl && !emailPromptOpen && React.createElement("button", {
               style: { ...styles.openSheetBtn, background: "#fff", color: "#185FA5", border: "1px solid #185FA5", cursor: "pointer", display: "block", margin: "0 auto 12px", textAlign: "center" },
-              onClick: () => { setEmailInput(selectedCustomer?.email_address || ""); setEmailPromptOpen(true); setEmailStatus(""); },
+              onClick: () => { setEmailInput(emailInput || selectedCustomer?.email_address || ""); setEmailPromptOpen(true); setEmailStatus(""); },
             }, "✉️ Email Invoice"),
             sheetUrl && emailPromptOpen && React.createElement("div", { style: styles.paymentSection },
               emailStatus === "sent"
                 ? React.createElement("div", { style: { fontSize: 13, color: "#27500A", fontWeight: 500 } }, "✅ Sent to " + emailInput.trim() + " with the invoice PDF attached.")
                 : React.createElement(React.Fragment, null,
                     React.createElement("div", { style: styles.paymentLabel }, "Client's email"),
+                    React.createElement("div", { style: { display: "flex", gap: 6 } },
+                      React.createElement("input", {
+                        style: { ...styles.input, flex: 1 }, type: "text", autoFocus: true, placeholder: "Search Google Contacts...",
+                        value: contactQuery,
+                        onChange: (e) => { setContactQuery(e.target.value); searchGoogleContacts(e.target.value); },
+                      }),
+                      contactSearching && React.createElement("span", { style: { fontSize: 12, color: "#888", alignSelf: "center" } }, "...")
+                    ),
+                    contactResults.length > 0 && React.createElement("div", { style: styles.searchResults },
+                      contactResults.map((p, i) => {
+                        const name = (p.names && p.names[0] && p.names[0].displayName) || "";
+                        const addr = p.emailAddresses[0].value;
+                        return React.createElement("div", {
+                          key: addr + i, style: styles.searchResult,
+                          onClick: () => { setEmailInput(addr); setContactResults([]); setContactQuery(name || addr); },
+                        },
+                          name && React.createElement("div", { style: styles.searchResultName }, name),
+                          React.createElement("div", { style: styles.searchResultEmail }, addr)
+                        );
+                      })
+                    ),
                     React.createElement("input", {
-                      style: styles.input, type: "email", inputMode: "email", autoFocus: true, placeholder: "customer@example.com",
+                      style: { ...styles.input, marginTop: 8 }, type: "email", inputMode: "email", placeholder: "customer@example.com",
                       value: emailInput, onChange: (e) => setEmailInput(e.target.value),
                       onKeyDown: (e) => { if (e.key === "Enter") sendInvoiceEmail(); },
                       disabled: emailStatus === "sending",

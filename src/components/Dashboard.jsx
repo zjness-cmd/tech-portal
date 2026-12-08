@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.80";
+const APP_VERSION = "1.3.81";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -1052,7 +1052,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     const hasTab = (info.sheets || []).find(s => s.properties.title === CLIENT_SITES_SHEET_NAME);
     if (!hasTab) {
       await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + ":batchUpdate", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ requests: [{ addSheet: { properties: { title: CLIENT_SITES_SHEET_NAME } } }] }) });
-      await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A1:D1?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [["Client Key", "Client Name", "Website", "Phone"]] }) });
+      await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A1:E1?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [["Client Key", "Client Name", "Website", "Phone", "Email"]] }) });
     }
   };
 
@@ -1150,14 +1150,14 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) return;
       await ensureClientSitesTab(sheetId);
-      const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:D", { headers: { Authorization: "Bearer " + token } });
+      const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:E", { headers: { Authorization: "Bearer " + token } });
       if (!res.ok) { dbg("❌ Client sites read failed: " + res.status, "error"); return; }
       const data = await res.json();
       const rows = data.values || [];
       const sites = {};
       rows.forEach((r, i) => {
         if (i === 0 || !r[0]) return; // header / blank key
-        sites[r[0]] = { name: r[1] || "", website: r[2] || "", phone: r[3] || "", _sheetRow: i + 1 };
+        sites[r[0]] = { name: r[1] || "", website: r[2] || "", phone: r[3] || "", email: r[4] || "", _sheetRow: i + 1 };
       });
       setClientWebsites(sites);
       try { localStorage.setItem("techportal_clientWebsites", JSON.stringify(sites)); } catch {}
@@ -1167,30 +1167,30 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     }
   };
 
-  const saveClientWebsite = async (clientKey, clientName, website, phone) => {
+  const saveClientWebsite = async (clientKey, clientName, website, phone, email) => {
     const token = accessTokenRef.current;
     if (!token || !clientKey) return;
     try {
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) return;
-      const row = [clientKey, clientName, website, phone || ""];
+      const row = [clientKey, clientName, website, phone || "", email || ""];
       let sheetRow = clientWebsites[clientKey]?._sheetRow;
       if (!sheetRow) {
         // Not yet known this session (new client, or added earlier this
         // session but not reloaded) — search by key so a second edit before
         // the next load doesn't append a duplicate row.
-        const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:D", { headers: { Authorization: "Bearer " + token } });
+        const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:E", { headers: { Authorization: "Bearer " + token } });
         const data = await res.json();
         const idx = (data.values || []).findIndex(r => r[0] === clientKey);
         if (idx !== -1) sheetRow = idx + 1;
       }
       if (sheetRow) {
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A" + sheetRow + ":D" + sheetRow + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A" + sheetRow + ":E" + sheetRow + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       } else {
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:D:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + CLIENT_SITES_SHEET_NAME + "'!A:E:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       }
       setClientWebsites(prev => {
-        const next = { ...prev, [clientKey]: { name: clientName, website, phone: phone || "", _sheetRow: sheetRow } };
+        const next = { ...prev, [clientKey]: { name: clientName, website, phone: phone || "", email: email || "", _sheetRow: sheetRow } };
         try { localStorage.setItem("techportal_clientWebsites", JSON.stringify(next)); } catch {}
         return next;
       });
@@ -1365,7 +1365,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
       if (!res.ok || data.error) { dbg("❌ Website lookup failed for " + cleanTitle + ": " + (data.error || res.status), "error"); return; }
       websiteLookupAttemptedRef.current[key] = todayStr;
       const website = data.website || "";
-      await saveClientWebsite(key, cleanTitle, website, data.phone || "");
+      await saveClientWebsite(key, cleanTitle, website, data.phone || "", clientWebsites[key]?.email || "");
       setClientHours(prev => {
         const next = { ...prev, [key]: { hours: data.hours || null, openNow: data.openNow ?? null, fetchedDate: todayStr } };
         try { localStorage.setItem("techportal_clientHours", JSON.stringify(next)); } catch {}
@@ -2572,7 +2572,8 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
   const handleInvoice = (job) => {
     const nid = normalizeId(job.id);
     const presetTaps = clientTapPhotos[clientKeyFor(job.title)]?.tapCount ?? null;
-    setInvoiceJob({ ...job, checkInTime: checkedIn[nid] || null, checkOutTime: checkedOut[nid] || null, presetTaps });
+    const presetEmail = clientWebsites[clientKeyFor(job.title)]?.email || "";
+    setInvoiceJob({ ...job, checkInTime: checkedIn[nid] || null, checkOutTime: checkedOut[nid] || null, presetTaps, presetEmail });
   };
   // Card-level "💰 Invoice" button (visible on every job, not gated behind
   // Mark Complete like the slower JobDetailModal entry point) — pre-fills
@@ -2587,9 +2588,24 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
   const handleQuickInvoice = (job) => {
     const nid = normalizeId(job.id);
     const presetTaps = clientTapPhotos[clientKeyFor(job.title)]?.tapCount ?? null;
-    setInvoiceJob({ ...job, id: nid, checkInTime: checkedIn[nid] || null, checkOutTime: checkedOut[nid] || null, presetTaps, quickInvoice: true });
+    const presetEmail = clientWebsites[clientKeyFor(job.title)]?.email || "";
+    setInvoiceJob({ ...job, id: nid, checkInTime: checkedIn[nid] || null, checkOutTime: checkedOut[nid] || null, presetTaps, presetEmail, quickInvoice: true });
   };
   const handleInvoiceClose = () => { setInvoiceJob(null); };
+  // Called after InvoiceModal successfully sends the invoice email — caches
+  // the address in the same "Client Websites" sheet tab used for
+  // auto-discovered website/phone, so next time this client is invoiced the
+  // email is pre-filled instead of needing to be looked up/typed again. This
+  // is safe to auto-fill (unlike price-per-tap) because it's never guessed —
+  // only ever an address that was actually used for a prior successful send.
+  const handleInvoiceEmailSaved = (email) => {
+    if (!invoiceJob || !email) return;
+    const key = clientKeyFor(invoiceJob.title);
+    if (!key) return;
+    const cleanTitle = invoiceJob.title.replace(/^(⚠️ MISSED - )+/, "").trim();
+    const existing = clientWebsites[key] || {};
+    saveClientWebsite(key, existing.name || cleanTitle, existing.website || "", existing.phone || "", email);
+  };
   const handleInvoiceCreated = (jobId, invoiceUrl) => {
     const nid = normalizeId(jobId);
     setInvoicedJobs((prev) => ({ ...prev, [jobId]: invoiceUrl }));
@@ -3102,7 +3118,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
 
   return (
     React.createElement("div", { style: styles.page },
-      invoiceJob && React.createElement(InvoiceModal, { job: invoiceJob, accessToken, onClose: handleInvoiceClose, onInvoiceCreated: handleInvoiceCreated, onPaymentStatusSaved: handlePaymentStatusSaved }),
+      invoiceJob && React.createElement(InvoiceModal, { job: invoiceJob, accessToken, onClose: handleInvoiceClose, onInvoiceCreated: handleInvoiceCreated, onPaymentStatusSaved: handlePaymentStatusSaved, onEmailSaved: handleInvoiceEmailSaved }),
       showEtsy && React.createElement(EtsyStats, { onClose: () => setShowEtsy(false) }),
       showQuoteGenerator && React.createElement(QuoteGenerator, { accessToken, onClose: () => setShowQuoteGenerator(false) }),
       showMonthView && React.createElement(CalendarMonthView, {
