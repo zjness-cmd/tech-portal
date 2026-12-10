@@ -20,6 +20,13 @@ const SCOPES = [
   // signed in before this scope was added need to sign out/in once to
   // grant it (same as the gmail.send scope above).
   "https://www.googleapis.com/auth/contacts.readonly",
+  // Read-only access to "Other contacts" — people the account has
+  // exchanged Gmail with but never explicitly saved — so the invoice email
+  // search can match what Gmail's own compose-box autocomplete would
+  // suggest, not just the much smaller saved-Contacts list. Sessions that
+  // signed in before this scope was added need to sign out/in once to
+  // grant it (same as the two scopes above).
+  "https://www.googleapis.com/auth/contacts.other.readonly",
   "profile",
   "email",
 ].join(" ");

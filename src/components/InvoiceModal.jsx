@@ -108,46 +108,80 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
     fetch("https://people.googleapis.com/v1/people/me/connections?pageSize=1&personFields=emailAddresses", {
       headers: { Authorization: "Bearer " + accessToken },
     }).catch(() => {});
+    // Same cold-cache gotcha applies to "Other contacts" — people the
+    // Gmail account has exchanged mail with but never explicitly saved —
+    // which otherContacts:search draws on below to match what Gmail's own
+    // compose-box autocomplete would suggest, not just the much smaller
+    // saved-Contacts list.
+    fetch("https://people.googleapis.com/v1/otherContacts?pageSize=1&readMask=emailAddresses", {
+      headers: { Authorization: "Bearer " + accessToken },
+    }).catch(() => {});
   }, [accessToken]);
 
   useEffect(() => () => clearTimeout(contactSearchTimerRef.current), []);
+
+  // Shared by both contact sources below — returns a uniform shape so the
+  // two can run in parallel and get merged regardless of which one (if
+  // either) actually failed.
+  const fetchContactSource = async (url) => {
+    try {
+      const res = await fetch(url, { headers: { Authorization: "Bearer " + accessToken } });
+      if (!res.ok) {
+        let detail = "";
+        try { const errData = await res.json(); detail = errData?.error?.message || ""; } catch {}
+        return { ok: false, status: res.status, detail };
+      }
+      const data = await res.json();
+      const people = (data.results || []).map(r => r.person).filter(p => p && p.emailAddresses && p.emailAddresses.length);
+      return { ok: true, people };
+    } catch (e) {
+      return { ok: false, status: 0, detail: e.message || "" };
+    }
+  };
 
   const searchGoogleContacts = async (query) => {
     const q = query.trim();
     const seq = ++contactSearchSeqRef.current;
     if (!q) { setContactResults([]); setContactStatus("idle"); return; }
     setContactStatus("searching");
-    try {
-      const res = await fetch("https://people.googleapis.com/v1/people:searchContacts?query=" + encodeURIComponent(q) + "&readMask=names,emailAddresses&pageSize=5", {
-        headers: { Authorization: "Bearer " + accessToken },
-      });
-      if (seq !== contactSearchSeqRef.current) return; // a newer keystroke already superseded this search
-      if (res.status === 401 || res.status === 403) {
-        let detail = "";
-        try { const errData = await res.json(); detail = errData?.error?.message || ""; } catch {}
-        setContactResults([]);
-        setContactErrorDetail(detail);
-        // A disabled/not-yet-enabled API comes back as a 403 too, same as a
-        // real missing-scope/consent problem, but needs a completely
-        // different fix (Cloud Console, not sign-out/in) — tell them apart
-        // by the error text Google actually sent rather than guessing.
+    const encoded = encodeURIComponent(q);
+    const [saved, other] = await Promise.all([
+      fetchContactSource("https://people.googleapis.com/v1/people:searchContacts?query=" + encoded + "&readMask=names,emailAddresses&pageSize=5"),
+      fetchContactSource("https://people.googleapis.com/v1/otherContacts:search?query=" + encoded + "&readMask=names,emailAddresses&pageSize=5"),
+    ]);
+    if (seq !== contactSearchSeqRef.current) return; // a newer keystroke already superseded this search
+
+    // Only surface an error if BOTH sources failed — e.g. the saved-
+    // Contacts search still works fine even before contacts.other.readonly
+    // has been granted, so that half failing shouldn't blank out results
+    // the other half found.
+    if (!saved.ok && !other.ok) {
+      const detail = saved.detail || other.detail || "";
+      setContactResults([]);
+      setContactErrorDetail(detail);
+      if (saved.status === 401 || saved.status === 403 || other.status === 401 || other.status === 403) {
         setContactStatus(/has not been used|disabled|SERVICE_DISABLED/i.test(detail) ? "api-disabled" : "needs-permission");
-        return;
+      } else {
+        setContactStatus("error");
       }
-      if (!res.ok) {
-        let detail = "";
-        try { const errData = await res.json(); detail = errData?.error?.message || ""; } catch {}
-        setContactResults([]); setContactErrorDetail(detail); setContactStatus("error");
-        return;
-      }
-      const data = await res.json();
-      const people = (data.results || []).map(r => r.person).filter(p => p && p.emailAddresses && p.emailAddresses.length);
-      setContactResults(people);
-      setContactErrorDetail("");
-      setContactStatus(people.length ? "ok" : "empty");
-    } catch (e) {
-      if (seq === contactSearchSeqRef.current) { setContactResults([]); setContactErrorDetail(e.message || ""); setContactStatus("error"); }
+      return;
     }
+
+    // Merge + dedupe by email address — a "saved Contact" entry wins over
+    // an "other contact" one for the same address (more likely to carry a
+    // real display name), and this also cleans up the all-too-common case
+    // of several unmerged duplicate Contacts sharing the same name/email.
+    const seenAddrs = new Set();
+    const merged = [];
+    [...(saved.people || []), ...(other.people || [])].forEach((p) => {
+      const addr = (p.emailAddresses[0].value || "").toLowerCase();
+      if (!addr || seenAddrs.has(addr)) return;
+      seenAddrs.add(addr);
+      merged.push(p);
+    });
+    setContactResults(merged.slice(0, 8));
+    setContactErrorDetail("");
+    setContactStatus(merged.length ? "ok" : "empty");
   };
 
   // Debounced live search — fires ~250ms after typing pauses instead of on
