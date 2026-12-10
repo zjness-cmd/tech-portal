@@ -77,7 +77,11 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   const [emailStatus, setEmailStatus] = useState("");
   const [contactQuery, setContactQuery] = useState("");
   const [contactResults, setContactResults] = useState([]);
-  const [contactSearching, setContactSearching] = useState(false);
+  // "idle" | "searching" | "ok" | "empty" | "needs-permission" | "error" —
+  // surfaced in the UI so a failed/empty search is visibly different from
+  // one that just hasn't run yet (this was previously silent, which made a
+  // missing contacts.readonly grant look identical to "no results").
+  const [contactStatus, setContactStatus] = useState("idle");
   const contactsWarmedRef = React.useRef(false);
   const contactSearchTimerRef = React.useRef(null);
   // Bumped on every keystroke so a slow, now-stale fetch can't overwrite the
@@ -104,21 +108,22 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   const searchGoogleContacts = async (query) => {
     const q = query.trim();
     const seq = ++contactSearchSeqRef.current;
-    if (!q) { setContactResults([]); setContactSearching(false); return; }
-    setContactSearching(true);
+    if (!q) { setContactResults([]); setContactStatus("idle"); return; }
+    setContactStatus("searching");
     try {
       const res = await fetch("https://people.googleapis.com/v1/people:searchContacts?query=" + encodeURIComponent(q) + "&readMask=names,emailAddresses&pageSize=5", {
         headers: { Authorization: "Bearer " + accessToken },
       });
       if (seq !== contactSearchSeqRef.current) return; // a newer keystroke already superseded this search
-      if (!res.ok) { setContactResults([]); setContactSearching(false); return; }
+      if (res.status === 401 || res.status === 403) { setContactResults([]); setContactStatus("needs-permission"); return; }
+      if (!res.ok) { setContactResults([]); setContactStatus("error"); return; }
       const data = await res.json();
       const people = (data.results || []).map(r => r.person).filter(p => p && p.emailAddresses && p.emailAddresses.length);
       setContactResults(people);
+      setContactStatus(people.length ? "ok" : "empty");
     } catch (e) {
-      if (seq === contactSearchSeqRef.current) setContactResults([]);
+      if (seq === contactSearchSeqRef.current) { setContactResults([]); setContactStatus("error"); }
     }
-    if (seq === contactSearchSeqRef.current) setContactSearching(false);
   };
 
   // Debounced live search — fires ~250ms after typing pauses instead of on
@@ -127,7 +132,7 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   const onContactQueryChange = (value) => {
     setContactQuery(value);
     clearTimeout(contactSearchTimerRef.current);
-    if (!value.trim()) { setContactResults([]); setContactSearching(false); return; }
+    if (!value.trim()) { setContactResults([]); setContactStatus("idle"); return; }
     contactSearchTimerRef.current = setTimeout(() => searchGoogleContacts(value), 250);
   };
 
@@ -602,15 +607,20 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
                         value: contactQuery,
                         onChange: (e) => onContactQueryChange(e.target.value),
                       }),
-                      contactSearching && React.createElement("span", { style: { fontSize: 12, color: "#888", alignSelf: "center" } }, "...")
+                      contactStatus === "searching" && React.createElement("span", { style: { fontSize: 12, color: "#888", alignSelf: "center" } }, "...")
                     ),
+                    contactStatus === "needs-permission" && React.createElement("div", { style: { fontSize: 13, color: "#A32D2D", marginTop: 6 } },
+                      "TechPortal needs permission to search Google Contacts. Sign out and back in, and approve Contacts access."
+                    ),
+                    contactStatus === "error" && React.createElement("div", { style: { fontSize: 13, color: "#A32D2D", marginTop: 6 } }, "Couldn't search contacts."),
+                    contactStatus === "empty" && React.createElement("div", { style: { fontSize: 13, color: "#888", marginTop: 6 } }, "No matching contacts found."),
                     contactResults.length > 0 && React.createElement("div", { style: styles.searchResults },
                       contactResults.map((p, i) => {
                         const name = (p.names && p.names[0] && p.names[0].displayName) || "";
                         const addr = p.emailAddresses[0].value;
                         return React.createElement("div", {
                           key: addr + i, style: styles.searchResult,
-                          onClick: () => { setEmailInput(addr); setContactResults([]); setContactQuery(name || addr); },
+                          onClick: () => { setEmailInput(addr); setContactResults([]); setContactStatus("idle"); setContactQuery(name || addr); },
                         },
                           name && React.createElement("div", { style: styles.searchResultName }, name),
                           React.createElement("div", { style: styles.searchResultEmail }, addr)
