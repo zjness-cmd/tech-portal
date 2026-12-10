@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.83";
+const APP_VERSION = "1.3.84";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -1778,6 +1778,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
             }
           }
           if (status === "invoiced") newInv[baseId] = extra || "";
+          if (status === "invoiceRemoved") delete newInv[baseId];
           if (status === "undone") { delete newCI[baseId]; delete newCO[baseId]; delete newComp[baseId]; delete newPaymentStatus[baseId]; delete newPaymentMethod[baseId]; }
         }
       });
@@ -1832,6 +1833,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
         else if (key.endsWith("__value")) { const id = normalizeId(key.slice(0, -7)); const v = parseFloat(entry.extra); if (entry.status === "jobValue" && !isNaN(v)) { newValues[id] = v; reconciledCount++; } }
         else if (key.endsWith("__paid")) { const id = normalizeId(key.slice(0, -6)); if (entry.status === "paid" || entry.status === "unpaid") { newPaymentStatus[id] = entry.status; reconciledCount++; } if (entry.status === "undone") delete newPaymentStatus[id]; }
         else if (key.endsWith("__method")) { const id = normalizeId(key.slice(0, -8)); if (entry.status === "cash" || entry.status === "check") { newPaymentMethod[id] = entry.status; reconciledCount++; } if (entry.status === "undone") delete newPaymentMethod[id]; }
+        else if (key.endsWith("__invoice")) { const id = normalizeId(key.slice(0, -9)); if (entry.status === "invoiced") { newInv[id] = entry.extra || ""; reconciledCount++; } if (entry.status === "invoiceRemoved") delete newInv[id]; }
       });
       if (reconciledCount > 0) dbg("♻️ Reconciled " + reconciledCount + " in-flight/recent pending write(s) over sheet read", "warn");
       if (missedFromSheet.length > 0) {
@@ -2613,6 +2615,38 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     flushStatusSaves();
     const job = jobs.find(j => normalizeId(j.id) === jobId);
     updateCalendarEvent(job, { checkIn: checkedIn[jobId], checkOut: checkedOut[jobId], completed: !!completed[jobId], invoiceUrl });
+  };
+
+  // Unlinks an invoice from the job card (job-card "🗑️ Delete" button, after
+  // its inline confirm) and best-effort moves the actual invoice Sheet to
+  // Drive's trash — recoverable there for 30 days like any other
+  // user-deleted Drive file, same as if they'd trashed it themselves.
+  // "invoiceRemoved" is a dedicated status value rather than reusing
+  // "undone" (what handleUndo writes to __ci/__co/__done/__paid/__method):
+  // the generic per-row "undone" handling in loadJobStatuses clears
+  // checked-in/out/completed/payment state for the job, which deleting an
+  // invoice should never touch.
+  const handleDeleteInvoice = async (jobId) => {
+    const nid = normalizeId(jobId);
+    const url = invoicedJobs[jobId] || invoicedJobs[nid];
+    setInvoicedJobs((prev) => {
+      const next = { ...prev };
+      delete next[jobId];
+      delete next[nid];
+      return next;
+    });
+    setPending(nid + "__invoice", { status: "invoiceRemoved", extra: "" });
+    flushStatusSaves();
+    const job = jobs.find(j => normalizeId(j.id) === nid);
+    if (job) updateCalendarEvent(job, { checkIn: checkedIn[nid], checkOut: checkedOut[nid], completed: !!completed[nid] });
+    const token = accessTokenRef.current;
+    const match = url && url.match(/\/d\/([^/]+)/);
+    if (token && match) {
+      try {
+        const r = await fetch("https://www.googleapis.com/drive/v3/files/" + match[1], { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ trashed: true }) });
+        dbg(r.ok ? "🗑️ Moved invoice sheet to Drive trash" : "❌ Could not trash invoice sheet: " + r.status, r.ok ? undefined : "error");
+      } catch (e) { dbg("❌ Could not trash invoice sheet: " + e.message, "error"); }
+    }
   };
 
   // Called by InvoiceModal's own built-in "✅ Paid" / "⏳ Awaiting Payment"
@@ -3661,6 +3695,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
               onUndo: () => handleUndo(nid),
               onInvoice: () => handleInvoice({ ...job, id: nid }),
               onQuickInvoice: () => handleQuickInvoice(job),
+              onDeleteInvoice: () => handleDeleteInvoice(nid),
               onTextInvoice: () => handleTextInvoice(nid, job.title),
               onMissed: () => handleMissed(nid, job.title, job.location, job.calendarId, job.id),
               onReschedule: () => {

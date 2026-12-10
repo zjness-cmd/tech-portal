@@ -88,7 +88,7 @@ function timeStrToInput(timeStr) {
 
 export default function JobCard({
   job, location, status, checkedIn, checkedOut, completed, invoiceUrl,
-  onCheckIn, onCheckOut, onComplete, onNavigate, onUndo, onInvoice, onQuickInvoice, onTextInvoice, onMissed,
+  onCheckIn, onCheckOut, onComplete, onNavigate, onUndo, onInvoice, onQuickInvoice, onTextInvoice, onMissed, onDeleteInvoice,
   isNearby, isAmbiguous, accessToken, onTimeUpdated, onNotesSaved, logSheetId,
   paymentStatus, paymentMethod, onTogglePaid, website, phone, hours, openNow, onReschedule,
   tapPhotoUrls: dynamicTapPhotoUrls, onUploadTapPhoto, tapCount, onUpdateTapCount,
@@ -106,6 +106,8 @@ export default function JobCard({
   const [timeSaving, setTimeSaving] = useState(false);
   const [timeError, setTimeError] = useState("");
   const [showDetail, setShowDetail] = useState(false);
+  const [showInvoiceActions, setShowInvoiceActions] = useState(false);
+  const [confirmingDeleteInvoice, setConfirmingDeleteInvoice] = useState(false);
 
   React.useEffect(() => {
     if (!job.location || !MAPS_API_KEY) { setImgChecked(true); return; }
@@ -151,6 +153,7 @@ export default function JobCard({
   const tapPhotoUrl = tapPhotoUrls[0] || null;
 
   React.useEffect(() => { setLogoFailed(false); }, [website, job.title]);
+  React.useEffect(() => { setShowInvoiceActions(false); setConfirmingDeleteInvoice(false); }, [invoiceUrl]);
 
   const isMissed = job.title.startsWith("⚠️ MISSED");
   const showMissed = !checkedIn && !completed && !!onMissed;
@@ -536,7 +539,21 @@ export default function JobCard({
         // skips the Square-vs-Sheets choice, and lands on one confirm/edit
         // screen — not a silent auto-send.
         invoiceUrl
-          ? React.createElement("a", { href: invoiceUrl, target: "_blank", rel: "noreferrer", style: s.viewInvoiceBtn, onClick: (e) => e.stopPropagation() }, "📄 View Invoice")
+          ? (!showInvoiceActions
+              ? React.createElement("button", { style: s.viewInvoiceBtn, onClick: (e) => { e.stopPropagation(); setShowInvoiceActions(true); } }, "📄 View Invoice")
+              : React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }, onClick: (e) => e.stopPropagation() },
+                  confirmingDeleteInvoice
+                    ? React.createElement(React.Fragment, null,
+                        React.createElement("span", { style: { fontSize: 11, color: "#A32D2D", fontWeight: 500 } }, "Delete this invoice?"),
+                        React.createElement("button", { style: s.deleteInvoiceBtn, onClick: () => { setConfirmingDeleteInvoice(false); setShowInvoiceActions(false); onDeleteInvoice && onDeleteInvoice(); } }, "Yes, delete"),
+                        React.createElement("button", { style: { ...s.undoBtn, fontSize: 11 }, onClick: () => setConfirmingDeleteInvoice(false) }, "Cancel")
+                      )
+                    : React.createElement(React.Fragment, null,
+                        React.createElement("a", { href: invoiceUrl, target: "_blank", rel: "noreferrer", style: s.editInvoiceBtn }, "✏️ Edit"),
+                        React.createElement("button", { style: s.deleteInvoiceBtn, onClick: () => setConfirmingDeleteInvoice(true) }, "🗑️ Delete"),
+                        React.createElement("button", { style: { ...s.undoBtn, fontSize: 11 }, onClick: () => setShowInvoiceActions(false) }, "✕")
+                      )
+                ))
           : onQuickInvoice &&
             React.createElement("button", { style: s.invoiceBtn, onClick: onQuickInvoice }, "💰 Invoice"),
 
@@ -587,6 +604,8 @@ const s = {
   undoBtn:       { fontSize: 12, padding: "6px 10px", borderRadius: 8, background: "#f5f5f3", color: "#888", border: "none", cursor: "pointer", whiteSpace: "nowrap" },
   invoiceBtn:    { fontSize: 12, padding: "6px 10px", borderRadius: 8, background: "#F0F4FF", color: "#185FA5", border: "none", cursor: "pointer", fontWeight: 500, whiteSpace: "nowrap" },
   viewInvoiceBtn:{ fontSize: 12, padding: "6px 10px", borderRadius: 8, background: "#EAF3DE", color: "#27500A", textDecoration: "none", fontWeight: 500, display: "inline-block", whiteSpace: "nowrap" },
+  editInvoiceBtn:{ fontSize: 12, padding: "6px 10px", borderRadius: 8, background: "#EAF3DE", color: "#27500A", textDecoration: "none", fontWeight: 500, display: "inline-block", whiteSpace: "nowrap" },
+  deleteInvoiceBtn: { fontSize: 12, padding: "6px 10px", borderRadius: 8, background: "#FBEAEA", color: "#A32D2D", border: "none", cursor: "pointer", fontWeight: 500, whiteSpace: "nowrap" },
   reInvoiceBtn:  { fontSize: 12, padding: "6px 8px", borderRadius: 8, background: "#F0F4FF", color: "#185FA5", border: "none", cursor: "pointer", fontWeight: 500 },
   checkedInLabel:{ fontSize: 12, color: "#27500A", padding: "6px 0", fontWeight: 500 },
   paidBtn:       { fontSize: 12, padding: "6px 10px", borderRadius: 8, background: "#EAF3DE", color: "#27500A", border: "none", cursor: "pointer", fontWeight: 500, whiteSpace: "nowrap" },
