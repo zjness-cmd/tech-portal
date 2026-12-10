@@ -79,6 +79,11 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   const [contactResults, setContactResults] = useState([]);
   const [contactSearching, setContactSearching] = useState(false);
   const contactsWarmedRef = React.useRef(false);
+  const contactSearchTimerRef = React.useRef(null);
+  // Bumped on every keystroke so a slow, now-stale fetch can't overwrite the
+  // results of a newer one that came back first (e.g. typing "smit" then
+  // "smith" fast enough that the "smit" request lands after "smith"'s).
+  const contactSearchSeqRef = React.useRef(0);
 
   // The People API's searchContacts endpoint only searches a locally-warmed
   // cache on Google's side — it needs at least one connections.list call
@@ -94,20 +99,36 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
     }).catch(() => {});
   }, [accessToken]);
 
+  useEffect(() => () => clearTimeout(contactSearchTimerRef.current), []);
+
   const searchGoogleContacts = async (query) => {
     const q = query.trim();
-    if (!q) { setContactResults([]); return; }
+    const seq = ++contactSearchSeqRef.current;
+    if (!q) { setContactResults([]); setContactSearching(false); return; }
     setContactSearching(true);
     try {
       const res = await fetch("https://people.googleapis.com/v1/people:searchContacts?query=" + encodeURIComponent(q) + "&readMask=names,emailAddresses&pageSize=5", {
         headers: { Authorization: "Bearer " + accessToken },
       });
-      if (!res.ok) { setContactResults([]); return; }
+      if (seq !== contactSearchSeqRef.current) return; // a newer keystroke already superseded this search
+      if (!res.ok) { setContactResults([]); setContactSearching(false); return; }
       const data = await res.json();
       const people = (data.results || []).map(r => r.person).filter(p => p && p.emailAddresses && p.emailAddresses.length);
       setContactResults(people);
-    } catch (e) { setContactResults([]); }
-    setContactSearching(false);
+    } catch (e) {
+      if (seq === contactSearchSeqRef.current) setContactResults([]);
+    }
+    if (seq === contactSearchSeqRef.current) setContactSearching(false);
+  };
+
+  // Debounced live search — fires ~250ms after typing pauses instead of on
+  // every keystroke, so a quick burst of typing doesn't hammer the People
+  // API with a request per character.
+  const onContactQueryChange = (value) => {
+    setContactQuery(value);
+    clearTimeout(contactSearchTimerRef.current);
+    if (!value.trim()) { setContactResults([]); setContactSearching(false); return; }
+    contactSearchTimerRef.current = setTimeout(() => searchGoogleContacts(value), 250);
   };
 
   const total = taps && pricePerTap ? (parseFloat(taps) * parseFloat(pricePerTap)).toFixed(2) : null;
@@ -579,7 +600,7 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
                       React.createElement("input", {
                         style: { ...styles.input, flex: 1 }, type: "text", autoFocus: true, placeholder: "Search Google Contacts...",
                         value: contactQuery,
-                        onChange: (e) => { setContactQuery(e.target.value); searchGoogleContacts(e.target.value); },
+                        onChange: (e) => onContactQueryChange(e.target.value),
                       }),
                       contactSearching && React.createElement("span", { style: { fontSize: 12, color: "#888", alignSelf: "center" } }, "...")
                     ),
