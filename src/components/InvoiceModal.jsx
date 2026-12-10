@@ -82,6 +82,13 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   // one that just hasn't run yet (this was previously silent, which made a
   // missing contacts.readonly grant look identical to "no results").
   const [contactStatus, setContactStatus] = useState("idle");
+  // Raw reason text from Google's error response (e.g. "People API has not
+  // been used in project ... before or it is disabled" vs. an actual scope/
+  // consent problem) — shown alongside the generic status message so a
+  // mis-diagnosis (the fix really being "enable the People API in Cloud
+  // Console", not "sign out and back in") doesn't look identical to one
+  // that needed the sign-out/in step the message suggests.
+  const [contactErrorDetail, setContactErrorDetail] = useState("");
   const contactsWarmedRef = React.useRef(false);
   const contactSearchTimerRef = React.useRef(null);
   // Bumped on every keystroke so a slow, now-stale fetch can't overwrite the
@@ -115,14 +122,31 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
         headers: { Authorization: "Bearer " + accessToken },
       });
       if (seq !== contactSearchSeqRef.current) return; // a newer keystroke already superseded this search
-      if (res.status === 401 || res.status === 403) { setContactResults([]); setContactStatus("needs-permission"); return; }
-      if (!res.ok) { setContactResults([]); setContactStatus("error"); return; }
+      if (res.status === 401 || res.status === 403) {
+        let detail = "";
+        try { const errData = await res.json(); detail = errData?.error?.message || ""; } catch {}
+        setContactResults([]);
+        setContactErrorDetail(detail);
+        // A disabled/not-yet-enabled API comes back as a 403 too, same as a
+        // real missing-scope/consent problem, but needs a completely
+        // different fix (Cloud Console, not sign-out/in) — tell them apart
+        // by the error text Google actually sent rather than guessing.
+        setContactStatus(/has not been used|disabled|SERVICE_DISABLED/i.test(detail) ? "api-disabled" : "needs-permission");
+        return;
+      }
+      if (!res.ok) {
+        let detail = "";
+        try { const errData = await res.json(); detail = errData?.error?.message || ""; } catch {}
+        setContactResults([]); setContactErrorDetail(detail); setContactStatus("error");
+        return;
+      }
       const data = await res.json();
       const people = (data.results || []).map(r => r.person).filter(p => p && p.emailAddresses && p.emailAddresses.length);
       setContactResults(people);
+      setContactErrorDetail("");
       setContactStatus(people.length ? "ok" : "empty");
     } catch (e) {
-      if (seq === contactSearchSeqRef.current) { setContactResults([]); setContactStatus("error"); }
+      if (seq === contactSearchSeqRef.current) { setContactResults([]); setContactErrorDetail(e.message || ""); setContactStatus("error"); }
     }
   };
 
@@ -132,7 +156,7 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   const onContactQueryChange = (value) => {
     setContactQuery(value);
     clearTimeout(contactSearchTimerRef.current);
-    if (!value.trim()) { setContactResults([]); setContactStatus("idle"); return; }
+    if (!value.trim()) { setContactResults([]); setContactStatus("idle"); setContactErrorDetail(""); return; }
     contactSearchTimerRef.current = setTimeout(() => searchGoogleContacts(value), 250);
   };
 
@@ -612,8 +636,13 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
                     contactStatus === "needs-permission" && React.createElement("div", { style: { fontSize: 13, color: "#A32D2D", marginTop: 6 } },
                       "TechPortal needs permission to search Google Contacts. Sign out and back in, and approve Contacts access."
                     ),
+                    contactStatus === "api-disabled" && React.createElement("div", { style: { fontSize: 13, color: "#A32D2D", marginTop: 6 } },
+                      "The People API isn't turned on for this project yet — in Google Cloud Console, go to APIs & Services → Library, search “People API”, and click Enable. Takes a minute or two to take effect."
+                    ),
                     contactStatus === "error" && React.createElement("div", { style: { fontSize: 13, color: "#A32D2D", marginTop: 6 } }, "Couldn't search contacts."),
                     contactStatus === "empty" && React.createElement("div", { style: { fontSize: 13, color: "#888", marginTop: 6 } }, "No matching contacts found."),
+                    contactErrorDetail && (contactStatus === "needs-permission" || contactStatus === "api-disabled" || contactStatus === "error") &&
+                      React.createElement("div", { style: { fontSize: 11, color: "#999", marginTop: 2 } }, contactErrorDetail),
                     contactResults.length > 0 && React.createElement("div", { style: styles.searchResults },
                       contactResults.map((p, i) => {
                         const name = (p.names && p.names[0] && p.names[0].displayName) || "";
