@@ -542,6 +542,12 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
 
       const boundary = "techportal_invoice_" + Date.now();
       const mime = [
+        // Only takes effect once info@tapbeercleaning.com is added and
+        // verified as a "Send mail as" alias under the signed-in Gmail
+        // account's own Settings → Accounts and Import — the Gmail API
+        // rejects (or silently falls back to the real account for) a From
+        // header that isn't a verified alias of the authenticated user.
+        "From: " + INVOICE_BUSINESS.name + " <" + INVOICE_BUSINESS.email + ">",
         "To: " + email,
         "Subject: =?UTF-8?B?" + b64utf8(subject) + "?=",
         "MIME-Version: 1.0",
