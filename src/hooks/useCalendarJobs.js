@@ -1,6 +1,15 @@
 import { useState, useEffect } from "react";
 
-export function useCalendarJobs(accessToken, selectedDate) {
+// onLog (optional) — Dashboard.jsx passes its dbg() so a failed calendar
+// fetch shows up in the in-app Debug Log the tech can actually see in the
+// field, instead of only a browser console.warn nobody but a developer with
+// devtools open would ever notice. A non-ok response (most importantly 401 —
+// an expired/stale access token silentRefresh didn't catch in time) used to
+// be swallowed as "that calendar just had 0 events today", which looked
+// identical to a genuinely slow day: no error banner, no log entry, just an
+// empty job list that a pull-to-refresh can't fix since it reuses the same
+// bad token. Now it's surfaced as a real `error` and logged.
+export function useCalendarJobs(accessToken, selectedDate, onLog) {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -31,6 +40,7 @@ export function useCalendarJobs(accessToken, selectedDate) {
         "f2nn520vkuublps8kegfbg45ts@group.calendar.google.com",
       ];
 
+      const failures = [];
       const results = await Promise.all(
         calendarIds.map((calendarId) =>
           fetch(
@@ -38,6 +48,7 @@ export function useCalendarJobs(accessToken, selectedDate) {
             { headers: { Authorization: `Bearer ${token}` } }
           ).then(async (res) => {
             if (!res.ok) {
+              failures.push({ calendarId, status: res.status });
               console.warn("[TechPortal] Calendar fetch failed for", calendarId, res.status);
               return { items: [], calendarId };
             }
@@ -47,6 +58,19 @@ export function useCalendarJobs(accessToken, selectedDate) {
           })
         )
       );
+
+      if (failures.length > 0) {
+        const authIssue = failures.some(f => f.status === 401 || f.status === 403);
+        const msg = failures.map(f => f.calendarId + " (" + f.status + ")").join(", ") +
+          (authIssue ? " — likely an expired session; try signing out and back in." : "");
+        onLog?.("❌ Calendar fetch failed: " + msg, "error");
+        // Only surface this as a page-level error if EVERY calendar failed —
+        // one failing while the other succeeds still has real jobs to show,
+        // just possibly an incomplete list, which the log line above covers.
+        if (failures.length === calendarIds.length) {
+          setError("Could not load jobs from Google Calendar" + (authIssue ? " — try signing out and back in." : ". Pull to refresh to retry."));
+        }
+      }
 
       const allEvents = results.flatMap((data) =>
         (data.items || []).map((event) => ({ ...event, _calendarId: data.calendarId }))
@@ -75,6 +99,7 @@ export function useCalendarJobs(accessToken, selectedDate) {
       setJobs(sorted.map(parseEvent));
     } catch (err) {
       console.error("[TechPortal] Calendar fetch error:", err);
+      onLog?.("❌ Calendar fetch error: " + err.message, "error");
       setError(err.message);
     } finally {
       setLoading(false);

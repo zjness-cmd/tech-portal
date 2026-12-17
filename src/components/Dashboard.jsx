@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.88";
+const APP_VERSION = "1.3.89";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -528,7 +528,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
   };
 
   const [gpsTrack, setGpsTrack] = useState(() => { try { const k = "gpsTrack_" + new Date().toDateString(); const s = localStorage.getItem(k); return s ? JSON.parse(s) : []; } catch { return []; } });
-  const { jobs: rawJobs, loading, error, refresh } = useCalendarJobs(accessToken, selectedDate);
+  const { jobs: rawJobs, loading, error, refresh } = useCalendarJobs(accessToken, selectedDate, dbg);
   // Same exclusion list used for the monthly stats — B Shift/Vacation/etc.
   // live on the same calendar as real jobs, so they show up here too
   // unless filtered out the same way.
