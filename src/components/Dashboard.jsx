@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.87";
+const APP_VERSION = "1.3.88";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -2425,6 +2425,29 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     updateCalendarEvent(job, { checkIn: checkedInRef.current[jobId], checkOut: time });
   };
 
+  // Lets the tech correct a recorded check-in/check-out time from the job
+  // card (e.g. auto check-in missed the geofence and they ended up manually
+  // checking in well after actually arriving) — separate from the "✎" edit
+  // next to the scheduled time, which only ever touched the Calendar
+  // event's own start/end, not these logged attendance times. Mirrors the
+  // same state + pending-save write handleCheckIn/handleCheckOut use, just
+  // without their mileage/geofence/cascade side effects, since this is a
+  // correction to an existing record rather than a new arrival/departure.
+  const handleEditCheckInTime = (jobId, newTimeStr) => {
+    setCheckedIn((prev) => ({ ...prev, [jobId]: newTimeStr }));
+    setPending(jobId + "__ci", { status: "checkedIn", extra: newTimeStr });
+    flushStatusSaves();
+    const job = jobsRef.current.find(j => normalizeId(j.id) === jobId);
+    if (job) updateCalendarEvent(job, { checkIn: newTimeStr, checkOut: checkedOutRef.current[jobId], completed: !!completedRef.current[jobId], invoiceUrl: invoicedJobs[jobId] });
+  };
+  const handleEditCheckOutTime = (jobId, newTimeStr) => {
+    setCheckedOut((prev) => ({ ...prev, [jobId]: newTimeStr }));
+    setPending(jobId + "__co", { status: "checkedOut", extra: newTimeStr });
+    flushStatusSaves();
+    const job = jobsRef.current.find(j => normalizeId(j.id) === jobId);
+    if (job) updateCalendarEvent(job, { checkIn: checkedInRef.current[jobId], checkOut: newTimeStr, completed: !!completedRef.current[jobId], invoiceUrl: invoicedJobs[jobId] });
+  };
+
   // ── Catch-up departure check ────────────────────────────────────────────
   // The watchPosition loop above is the ONLY thing that drives auto
   // check-out today — sw.js caches state for its notifications but has no
@@ -3696,6 +3719,8 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
               onInvoice: () => handleInvoice({ ...job, id: nid }),
               onQuickInvoice: () => handleQuickInvoice(job),
               onDeleteInvoice: () => handleDeleteInvoice(nid),
+              onEditCheckInTime: (t) => handleEditCheckInTime(nid, t),
+              onEditCheckOutTime: (t) => handleEditCheckOutTime(nid, t),
               onTextInvoice: () => handleTextInvoice(nid, job.title),
               onMissed: () => handleMissed(nid, job.title, job.location, job.calendarId, job.id),
               onReschedule: () => {

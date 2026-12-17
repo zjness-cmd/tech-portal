@@ -86,9 +86,23 @@ function timeStrToInput(timeStr) {
   } catch { return "08:00"; }
 }
 
+// Reverse of timeStrToInput — "HH:MM" from <input type="time"> back to the
+// "7:30 AM" display format checkedIn/checkedOut are stored in everywhere
+// else (same toLocaleTimeString call handleCheckIn/handleCheckOut use), so
+// an edited time looks identical to one the app recorded itself.
+function inputToTimeStr(hhmm) {
+  if (!hhmm) return null;
+  const [h, m] = hhmm.split(":").map(Number);
+  if (isNaN(h) || isNaN(m)) return null;
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
 export default function JobCard({
   job, location, status, checkedIn, checkedOut, completed, invoiceUrl,
   onCheckIn, onCheckOut, onComplete, onNavigate, onUndo, onInvoice, onQuickInvoice, onTextInvoice, onMissed, onDeleteInvoice,
+  onEditCheckInTime, onEditCheckOutTime,
   isNearby, isAmbiguous, accessToken, onTimeUpdated, onNotesSaved, logSheetId,
   paymentStatus, paymentMethod, onTogglePaid, website, phone, hours, openNow, onReschedule,
   tapPhotoUrls: dynamicTapPhotoUrls, onUploadTapPhoto, tapCount, onUpdateTapCount,
@@ -108,6 +122,26 @@ export default function JobCard({
   const [showDetail, setShowDetail] = useState(false);
   const [showInvoiceActions, setShowInvoiceActions] = useState(false);
   const [confirmingDeleteInvoice, setConfirmingDeleteInvoice] = useState(false);
+  // "ci" | "co" | null — lets the tech correct a recorded check-in/check-out
+  // time (e.g. auto check-in missed the geofence and they ended up manually
+  // checking in well after actually arriving). Separate from showTimeEdit
+  // above, which only edits the job's scheduled calendar time, not the
+  // logged attendance times.
+  const [editingAttendance, setEditingAttendance] = useState(null);
+  const [attendanceTimeInput, setAttendanceTimeInput] = useState("");
+
+  const openAttendanceEdit = (which) => {
+    setAttendanceTimeInput(timeStrToInput(which === "ci" ? checkedIn : checkedOut));
+    setEditingAttendance(which);
+  };
+  const saveAttendanceEdit = () => {
+    const newTimeStr = inputToTimeStr(attendanceTimeInput);
+    if (newTimeStr) {
+      if (editingAttendance === "ci" && onEditCheckInTime) onEditCheckInTime(newTimeStr);
+      if (editingAttendance === "co" && onEditCheckOutTime) onEditCheckOutTime(newTimeStr);
+    }
+    setEditingAttendance(null);
+  };
 
   React.useEffect(() => {
     if (!job.location || !MAPS_API_KEY) { setImgChecked(true); return; }
@@ -368,6 +402,33 @@ export default function JobCard({
         )
       ),
 
+      // ── Check-in/check-out time edit modal ──────────────────────────────
+      editingAttendance && React.createElement("div", {
+        style: { position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3000, padding: "1rem" },
+        onClick: () => setEditingAttendance(null),
+      },
+        React.createElement("div", { style: { background: "#fff", borderRadius: 16, padding: "1.5rem", width: "100%", maxWidth: 320 }, onClick: e => e.stopPropagation() },
+          React.createElement("div", { style: { fontSize: 15, fontWeight: 600, color: "#1a1a1a", marginBottom: 4 } }, editingAttendance === "ci" ? "Edit Check-in Time" : "Edit Check-out Time"),
+          React.createElement("div", { style: { fontSize: 12, color: "#888", marginBottom: 16 } }, job.title),
+          React.createElement("input", {
+            type: "time",
+            value: attendanceTimeInput,
+            onChange: e => setAttendanceTimeInput(e.target.value),
+            style: { width: "100%", fontSize: 24, padding: "8px 12px", borderRadius: 8, border: "1px solid #ccc", marginBottom: 12, boxSizing: "border-box", textAlign: "center" },
+          }),
+          React.createElement("div", { style: { display: "flex", gap: 8 } },
+            React.createElement("button", {
+              onClick: saveAttendanceEdit,
+              style: { flex: 1, padding: "10px", borderRadius: 8, background: "#185FA5", color: "#fff", border: "none", cursor: "pointer", fontWeight: 600, fontSize: 14 },
+            }, "Save"),
+            React.createElement("button", {
+              onClick: () => setEditingAttendance(null),
+              style: { flex: 1, padding: "10px", borderRadius: 8, background: "#f5f5f3", color: "#888", border: "none", cursor: "pointer", fontSize: 14 },
+            }, "Cancel")
+          )
+        )
+      ),
+
       // ── Header row ──────────────────────────────────────────────────────
       React.createElement("div", { style: s.cardTop },
         React.createElement("span", {
@@ -488,8 +549,16 @@ export default function JobCard({
 
       // ── Check-in / check-out times ──────────────────────────────────────
       (checkedIn || checkedOut) && React.createElement("div", { style: s.timesRow },
-        checkedIn  && React.createElement("span", { style: s.timeChip }, "🟢 In: "  + checkedIn),
-        checkedOut && React.createElement("span", { style: s.timeChip }, "🔴 Out: " + checkedOut)
+        checkedIn  && React.createElement("button", {
+          style: { ...s.timeChip, border: "none", cursor: "pointer", font: "inherit", textDecoration: "underline dotted", textUnderlineOffset: 2 },
+          onClick: (e) => { e.stopPropagation(); openAttendanceEdit("ci"); },
+          title: "Tap to correct the check-in time",
+        }, "🟢 In: "  + checkedIn),
+        checkedOut && React.createElement("button", {
+          style: { ...s.timeChip, border: "none", cursor: "pointer", font: "inherit", textDecoration: "underline dotted", textUnderlineOffset: 2 },
+          onClick: (e) => { e.stopPropagation(); openAttendanceEdit("co"); },
+          title: "Tap to correct the check-out time",
+        }, "🔴 Out: " + checkedOut)
       ),
 
       // ── Nearby banner ───────────────────────────────────────────────────
