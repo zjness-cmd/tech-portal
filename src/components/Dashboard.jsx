@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.89";
+const APP_VERSION = "1.3.90";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -2030,7 +2030,27 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
   const handleFinishDay = async () => {
     const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     const date = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-    const livePos = locationRef.current;
+    // Take a FRESH one-shot GPS fix instead of trusting locationRef as-is.
+    // Mobile browsers suspend watchPosition while the screen is off, so after
+    // driving home with the phone locked, locationRef still holds whatever
+    // reading came in right after leaving the last job — and Finish Day was
+    // recording that spot (e.g. a street near the last stop) as where the
+    // day ended, with the drive home missing from the mileage. Same
+    // maximumAge: 0 approach as the catch-up departure check. Falls back to
+    // the cached reading if the fix fails/times out or is too inaccurate.
+    setDayStatus("📍 Getting your current location…");
+    const freshPos = await new Promise(resolve => {
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition(
+        pos => resolve(pos.coords.accuracy && pos.coords.accuracy > GEOFENCE_HARD_ACCURACY_CUTOFF_M ? null
+          : { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy || 0) }),
+        () => resolve(null),
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
+      );
+    });
+    if (freshPos) { locationRef.current = freshPos; setLocation(freshPos); }
+    else dbg("⚠️ Finish Day: no fresh GPS fix — using last known position", "warn");
+    const livePos = freshPos || locationRef.current;
     const currentPos = livePos || lastPositionRef.current || HOME;
     const endPt = [parseFloat(currentPos.lat.toFixed(5)), parseFloat(currentPos.lng.toFixed(5)), Date.now()];
     const nextTrack = [...gpsTrack, endPt];
@@ -2892,7 +2912,10 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     setDayFinished(false); setConfirmFinish(false); setDayStatus("Day started — resumed");
     setPending("__DAY_FINISHED__", { status: "unfinished", extra: "" });
     setPending("__DAY_STARTED__", { status: "started", extra: "resumed" });
-    saveMileage(prev => prev.filter(m => m.jobId !== "__home__"));
+    // Remove the FINISH leg so re-finishing records a new one (the finish
+    // handler skips adding a leg if one already exists). This used to remove
+    // "__home__" — the Start leg — leaving the stale finish leg in place.
+    saveMileage(prev => prev.filter(m => m.jobId !== "__finish__"));
     await flushStatusSaves();
   };
 
