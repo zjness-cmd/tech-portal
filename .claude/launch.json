@@ -1,0 +1,53 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "wells-preview",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--yes",
+        "http-server",
+        "C:\\Users\\zjnes\\tapbeercleaning.com\\wells",
+        "-p",
+        "8934",
+        "-c-1"
+      ],
+      "port": 8934
+    },
+    {
+      "name": "tapfill-preview",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--yes",
+        "http-server",
+        "C:\\Users\\zjnes\\tapbeercleaning.com\\tapfill",
+        "-p",
+        "8935",
+        "-c-1"
+      ],
+      "port": 8935
+    },
+    {
+      "name": "blog-preview",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--yes",
+        "http-server",
+        "C:\\Users\\zjnes\\AppData\\Local\\Temp\\claude\\C--Users-zjnes-tech-portal\\5b091269-ff7c-45ed-b8f2-ff58b2b742ec\\scratchpad",
+        "-p",
+        "8936",
+        "-c-1"
+      ],
+      "port": 8936
+    }
+  ]
+}
