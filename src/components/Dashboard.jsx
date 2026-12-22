@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.89";
+const APP_VERSION = "1.3.90";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -522,8 +522,18 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     } catch {}
   };
 
+  // Stamps the date this write is actually for (the day being viewed/acted
+  // on when it was queued) onto every pending entry. Without this,
+  // flushStatusSaves had no way to know which day a write belonged to once
+  // it sat queued across a day boundary (e.g. poor signal left it stuck
+  // overnight) — it stamped the sheet row with whatever day happened to be
+  // selected at the moment the flush finally succeeded, silently
+  // misattributing a stale entry (a job value, a check-in, etc.) to today
+  // instead of the day it actually happened. A caller can still pass its
+  // own `date` in `value` to override this (none currently do).
   const setPending = (key, value) => {
-    pendingStatusRef.current[key] = value;
+    const date = value.date || selectedDateRef.current.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    pendingStatusRef.current[key] = { ...value, date };
     persistPending();
   };
 
@@ -1827,6 +1837,13 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
       let reconciledCount = 0;
       Object.entries(reconcileEntries).forEach(([key, entry]) => {
         if (!entry || key.startsWith("__")) return;
+        // A recurring job's nid is the same every week, so a write still
+        // queued/protected from a DIFFERENT day (e.g. it got stuck pending
+        // across a day boundary — see setPending's date-stamping) must not
+        // bleed into whichever day is currently being viewed. Entries
+        // queued before this dating shipped have no `date` yet — keep the
+        // old behavior for those rather than silently dropping them.
+        if (entry.date && entry.date !== dateKey) return;
         if (key.endsWith("__ci")) { const id = normalizeId(key.slice(0, -4)); if (entry.status === "checkedIn") { newCI[id] = entry.extra || "—"; reconciledCount++; } if (entry.status === "undone") delete newCI[id]; }
         else if (key.endsWith("__co")) { const id = normalizeId(key.slice(0, -4)); if (entry.status === "checkedOut") { newCO[id] = entry.extra || "—"; reconciledCount++; } if (entry.status === "undone") delete newCO[id]; }
         else if (key.endsWith("__done")) { const id = normalizeId(key.slice(0, -6)); if (entry.status === "completed" || entry.status === "missed") { newComp[id] = true; reconciledCount++; } if (entry.status === "undone") delete newComp[id]; }
@@ -1923,7 +1940,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     try {
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) { dbg("❌ No sheet ID", "error"); requeue(true); return; }
-      const dateKey = selectedDateRef.current.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      const todayDateKey = selectedDateRef.current.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
       const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + STATUS_SHEET_NAME + "'!A:D", { headers: { Authorization: "Bearer " + token } });
       if (res.status === 401) {
         dbg("⚠️ 401 on flush (retry " + retryCount + ")", "warn");
@@ -1932,12 +1949,22 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
       }
       const data = await res.json();
       const rows = data.values || [];
+      // Indexed by date+jobId, not just jobId — a batch being flushed can
+      // span more than one date (see setPending's date-stamping above), and
+      // a recurring job's nid is the same every week, so date alone
+      // disambiguates which row is "this" entry's vs. a different day's.
       const existingIndex = {};
-      rows.forEach((row, i) => { if (row[0] === dateKey && row[1]) existingIndex[row[1]] = i; });
+      rows.forEach((row, i) => { if (row[0] && row[1]) existingIndex[row[0] + "|" + row[1]] = i; });
       const updateRequests = []; const appendRows = [];
-      Object.entries(pending).forEach(([jobId, { status, extra }]) => {
-        const newRow = [dateKey, jobId, status, extra];
-        if (existingIndex[jobId] !== undefined) updateRequests.push({ range: "'" + STATUS_SHEET_NAME + "'!A" + (existingIndex[jobId] + 1) + ":D" + (existingIndex[jobId] + 1), values: [newRow] });
+      Object.entries(pending).forEach(([jobId, { status, extra, date }]) => {
+        // Entries queued before this per-entry dating shipped have no
+        // `date` field yet — fall back to today, the same assumption the
+        // old code always made, rather than guessing wrong in the other
+        // direction for a format it's never seen.
+        const rowDateKey = date || todayDateKey;
+        const newRow = [rowDateKey, jobId, status, extra];
+        const idxKey = rowDateKey + "|" + jobId;
+        if (existingIndex[idxKey] !== undefined) updateRequests.push({ range: "'" + STATUS_SHEET_NAME + "'!A" + (existingIndex[idxKey] + 1) + ":D" + (existingIndex[idxKey] + 1), values: [newRow] });
         else appendRows.push(newRow);
       });
       if (updateRequests.length > 0) {
