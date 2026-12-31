@@ -199,7 +199,23 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   };
 
   const total = taps && pricePerTap ? (parseFloat(taps) * parseFloat(pricePerTap)).toFixed(2) : null;
-  const now = new Date();
+  // Every date-derived field on the invoice (header, invoice #, the date
+  // cell, the PDF filename) should reflect the day the job was actually
+  // serviced, not whenever the invoice happens to get created — invoicing
+  // a few days after the visit shouldn't make the invoice look like it was
+  // for today. job.startRaw carries the job's real calendar date wherever
+  // one exists (a normal job-card invoice); the Unpaid-Accounts synthetic
+  // job (handleCreateInvoiceFromAccount) sets it to that AR entry's
+  // dateAdded as the closest available stand-in. Only a genuinely
+  // date-less job (shouldn't happen in practice) falls back to today.
+  const invoiceDate = (() => {
+    if (job.startRaw) {
+      const d = new Date(job.startRaw);
+      if (!isNaN(d)) return d;
+    }
+    return new Date();
+  })();
+  const now = invoiceDate;
   const monthName = now.toLocaleDateString("en-US", { month: "long" });
   const invoiceNumber = (now.getMonth() + 1).toString().padStart(2, "0") + now.getDate().toString().padStart(2, "0") + now.getFullYear();
   const dateStr = (now.getMonth() + 1).toString().padStart(2, "0") + "/" + now.getDate().toString().padStart(2, "0") + "/" + now.getFullYear().toString().slice(-2);
