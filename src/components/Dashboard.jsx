@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.91";
+const APP_VERSION = "1.3.92";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -1051,7 +1051,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     const hasTab = (info.sheets || []).find(s => s.properties.title === AR_SHEET_NAME);
     if (!hasTab) {
       await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + ":batchUpdate", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ requests: [{ addSheet: { properties: { title: AR_SHEET_NAME } } }] }) });
-      await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A1:E1?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [["ID", "Name", "Amount", "Date Added", "Paid"]] }) });
+      await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A1:F1?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [["ID", "Name", "Amount", "Date Added", "Paid", "Service Time"]] }) });
     }
   };
 
@@ -1088,7 +1088,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) return;
       await ensureARTab(sheetId);
-      const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:E", { headers: { Authorization: "Bearer " + token } });
+      const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:F", { headers: { Authorization: "Bearer " + token } });
       if (!res.ok) { dbg("❌ AR sheet read failed: " + res.status, "error"); return; }
       const data = await res.json();
       const rows = data.values || [];
@@ -1104,7 +1104,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
         if (i === 0) return; // header row
         if (!r[0] || r[4] === "Yes") return; // blank/paid — not a candidate
         const sheetRow = i + 1;
-        accounts.push({ id: r[0], name: r[1] || "Untitled", amount: parseFloat(r[2]) || 0, dateAdded: r[3] || "", _sheetRow: sheetRow, _key: "row_" + sheetRow });
+        accounts.push({ id: r[0], name: r[1] || "Untitled", amount: parseFloat(r[2]) || 0, dateAdded: r[3] || "", serviceTime: r[5] || "", _sheetRow: sheetRow, _key: "row_" + sheetRow });
       });
       setUnpaidAccounts(accounts);
       try { localStorage.setItem("techportal_unpaidAccounts", JSON.stringify(accounts)); } catch {}
@@ -1120,27 +1120,27 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     try {
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) return;
-      const row = [account.id, account.name, String(account.amount), account.dateAdded, account.paid ? "Yes" : ""];
+      const row = [account.id, account.name, String(account.amount), account.dateAdded, account.paid ? "Yes" : "", account.serviceTime || ""];
       if (isUpdate && account._sheetRow) {
         // Known exact position from the last load — write straight there,
         // no re-search needed (and no ambiguity from duplicate content).
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A" + account._sheetRow + ":E" + account._sheetRow + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A" + account._sheetRow + ":F" + account._sheetRow + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       } else if (isUpdate) {
         // No known row position — this is an account added earlier this
         // session and not yet reloaded. Its id is a freshly-generated
         // "ar_<timestamp>" and is genuinely unique, so searching by id is
         // still safe here (unlike the legacy rows this doesn't apply to).
-        const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:E", { headers: { Authorization: "Bearer " + token } });
+        const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:F", { headers: { Authorization: "Bearer " + token } });
         const data = await res.json();
         const rows = data.values || [];
         const idx = rows.findIndex(r => r[0] === account.id);
         if (idx === -1) {
-          await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:E:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+          await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:F:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
           return;
         }
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A" + (idx + 1) + ":E" + (idx + 1) + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A" + (idx + 1) + ":F" + (idx + 1) + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       } else {
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:E:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:F:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       }
     } catch (e) {
       dbg("❌ AR save failed for " + account.name + ": " + e.message, "error");
@@ -1411,7 +1411,15 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     // might already be in jobValues — prefill it so there's less to retype.
     const existingVal = jobValues[nid];
     setArAmountInput(existingVal != null ? String(existingVal) : "");
-    setArPicker({ step: "amount", title: cleanTitle });
+    // Prefer the job's actual logged check-in time (checkedIn is scoped to
+    // selectedDate, so only set if this job happens to be from that day);
+    // otherwise fall back to the event's own scheduled start time, which
+    // covers the common case of picking a job from a different day.
+    const scheduledTime = event.start?.dateTime
+      ? new Date(event.start.dateTime).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : "";
+    const serviceTime = checkedIn[nid] || scheduledTime;
+    setArPicker({ step: "amount", title: cleanTitle, serviceTime });
   };
 
   const handleConfirmArAmount = () => {
@@ -1423,6 +1431,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
       name: arPicker.title,
       amount,
       dateAdded: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+      serviceTime: arPicker.serviceTime || "",
       _key: id, // freshly generated id is genuinely unique — safe to use directly
     };
     setUnpaidAccounts(prev => {
@@ -2734,6 +2743,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
         name,
         amount,
         dateAdded: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+        serviceTime: info?.checkInTime || "",
         _key: id,
       };
       setUnpaidAccounts(prev => {
@@ -2836,6 +2846,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     const account = {
       id, name: cleanTitle, amount,
       dateAdded: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+      serviceTime: checkedIn[nid] || "",
       _key: id,
     };
     setUnpaidAccounts(prev => {
@@ -2883,7 +2894,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     let account = existingKey ? unpaidAccounts.find(a => a._key === existingKey) : null;
     if (!account) {
       const id = "ar_" + Date.now();
-      account = { id, name: cleanTitle, amount, dateAdded: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }), _key: id };
+      account = { id, name: cleanTitle, amount, dateAdded: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }), serviceTime: checkedIn[nid] || "", _key: id };
       setUnpaidAccounts(prev => {
         const next = [...prev, account];
         try { localStorage.setItem("techportal_unpaidAccounts", JSON.stringify(next)); } catch {}
@@ -3253,7 +3264,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
                 return React.createElement("div", { key, style: styles.mileageRow },
                   React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 1, flex: 1, cursor: "pointer" }, onClick: () => handleEditUnpaidAccount(key) },
                     React.createElement("span", null, a.name),
-                    React.createElement("span", { style: { fontSize: 11, color: "#888" } }, "Added " + a.dateAdded)
+                    React.createElement("span", { style: { fontSize: 11, color: "#888" } }, "Added " + a.dateAdded + (a.serviceTime ? " · 🕐 " + a.serviceTime : ""))
                   ),
                   React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
                     React.createElement("span", { style: styles.mileageVal }, "$" + a.amount.toFixed(2)),

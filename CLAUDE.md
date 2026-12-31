@@ -43,7 +43,7 @@ The Google OAuth client ID for the frontend login button is hardcoded in `src/ma
 There is no SQL/NoSQL database. `Dashboard.jsx` lazily finds-or-creates a spreadsheet named by `LOG_SHEET_NAME` (`"TechPortal Job Log 2026"`) via the Drive API, then manages several tabs within it directly via the Sheets API:
 - `Job Log` — append-only log of completed jobs (date, job, check-in time, distance, invoice sent, notes)
 - `Job Status` (`STATUS_SHEET_NAME`) — per-day per-job status rows (checked in/out, completed, payment status), the source of truth reloaded on every date change (`loadJobStatuses`)
-- `Accounts Receivable` (`AR_SHEET_NAME`) — unpaid-invoice tracking that persists across days (loaded once per session, not per selected date)
+- `Accounts Receivable` (`AR_SHEET_NAME`) — unpaid-invoice tracking that persists across days (loaded once per session, not per selected date). 6 columns: ID, Name, Amount, Date Added, Paid, Service Time — the last is the job's actual check-in time (`checkedIn[nid]`) at the moment the entry was created, not the AR entry's own creation time, so it survives being marked paid/edited days later (every edit path spreads `{...account, ...}` before re-saving). The one creation path with no job tied to it (`handleAddUnpaidAccount`, fully manual entry) leaves it blank.
 
 Sheet/tab bootstrap functions (`getOrCreateLogSheet`, `ensureStatusTab`, `ensureARTab`) are idempotent — always check for the tab before creating it and writing headers.
 

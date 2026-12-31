@@ -446,6 +446,7 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
           clientName,
           amount: total ? parseFloat(total) : null,
           invoiceNumber,
+          checkInTime,
         });
       }
       setStatusSaved(true);
