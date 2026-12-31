@@ -62,7 +62,7 @@ const GEOFENCE_HARD_ACCURACY_CUTOFF_M = 500;
 // (merged B20:C20, navy, two-line real link), checks-payable bar and
 // Total amount recolored navy to match the logo, thin outer border
 // added around the item table, footer line added under Total.
-const APP_VERSION = "1.3.92";
+const APP_VERSION = "1.3.93";
 
 // Used to build the mailto: invoice sent from Unpaid Accounts — matches the
 // info already used in InvoiceModal.jsx's Sheets invoice path, so both
@@ -1051,7 +1051,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     const hasTab = (info.sheets || []).find(s => s.properties.title === AR_SHEET_NAME);
     if (!hasTab) {
       await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + ":batchUpdate", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ requests: [{ addSheet: { properties: { title: AR_SHEET_NAME } } }] }) });
-      await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A1:F1?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [["ID", "Name", "Amount", "Date Added", "Paid", "Service Time"]] }) });
+      await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A1:G1?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [["ID", "Name", "Amount", "Date Added", "Paid", "Service Time", "Invoice URL"]] }) });
     }
   };
 
@@ -1088,7 +1088,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) return;
       await ensureARTab(sheetId);
-      const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:F", { headers: { Authorization: "Bearer " + token } });
+      const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:G", { headers: { Authorization: "Bearer " + token } });
       if (!res.ok) { dbg("❌ AR sheet read failed: " + res.status, "error"); return; }
       const data = await res.json();
       const rows = data.values || [];
@@ -1104,7 +1104,7 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
         if (i === 0) return; // header row
         if (!r[0] || r[4] === "Yes") return; // blank/paid — not a candidate
         const sheetRow = i + 1;
-        accounts.push({ id: r[0], name: r[1] || "Untitled", amount: parseFloat(r[2]) || 0, dateAdded: r[3] || "", serviceTime: r[5] || "", _sheetRow: sheetRow, _key: "row_" + sheetRow });
+        accounts.push({ id: r[0], name: r[1] || "Untitled", amount: parseFloat(r[2]) || 0, dateAdded: r[3] || "", serviceTime: r[5] || "", invoiceUrl: r[6] || "", _sheetRow: sheetRow, _key: "row_" + sheetRow });
       });
       setUnpaidAccounts(accounts);
       try { localStorage.setItem("techportal_unpaidAccounts", JSON.stringify(accounts)); } catch {}
@@ -1120,27 +1120,27 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     try {
       const sheetId = await getOrCreateLogSheet();
       if (!sheetId) return;
-      const row = [account.id, account.name, String(account.amount), account.dateAdded, account.paid ? "Yes" : "", account.serviceTime || ""];
+      const row = [account.id, account.name, String(account.amount), account.dateAdded, account.paid ? "Yes" : "", account.serviceTime || "", account.invoiceUrl || ""];
       if (isUpdate && account._sheetRow) {
         // Known exact position from the last load — write straight there,
         // no re-search needed (and no ambiguity from duplicate content).
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A" + account._sheetRow + ":F" + account._sheetRow + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A" + account._sheetRow + ":G" + account._sheetRow + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       } else if (isUpdate) {
         // No known row position — this is an account added earlier this
         // session and not yet reloaded. Its id is a freshly-generated
         // "ar_<timestamp>" and is genuinely unique, so searching by id is
         // still safe here (unlike the legacy rows this doesn't apply to).
-        const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:F", { headers: { Authorization: "Bearer " + token } });
+        const res = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:G", { headers: { Authorization: "Bearer " + token } });
         const data = await res.json();
         const rows = data.values || [];
         const idx = rows.findIndex(r => r[0] === account.id);
         if (idx === -1) {
-          await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:F:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+          await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:G:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
           return;
         }
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A" + (idx + 1) + ":F" + (idx + 1) + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A" + (idx + 1) + ":G" + (idx + 1) + "?valueInputOption=USER_ENTERED", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       } else {
-        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:F:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
+        await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + sheetId + "/values/'" + AR_SHEET_NAME + "'!A:G:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ values: [row] }) });
       }
     } catch (e) {
       dbg("❌ AR save failed for " + account.name + ": " + e.message, "error");
@@ -1553,6 +1553,56 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     });
     saveARAccountRow({ ...account, paid: true }, true);
     dbg("💳 Marked paid: " + account.name);
+  };
+
+  // Opens InvoiceModal straight to its Sheets quick-invoice screen using
+  // this Unpaid Accounts entry's own name/amount — a real Square-or-Sheets
+  // invoice instead of the plain mailto: "Invoice" button already on each
+  // row. There's no real calendar job behind an AR entry (it might not
+  // even have been created from one — see handleAddUnpaidAccount), so this
+  // builds a minimal synthetic job object instead of looking one up.
+  // presetTaps is forced to 1 with presetPricePerTap set to the account's
+  // amount so the invoice total matches it exactly without retyping it —
+  // safe to prefill (unlike a guessed per-client rate) since it's the
+  // exact figure already entered for this specific job. _arKey tags the
+  // synthetic job so handleInvoiceCreated/handlePaymentStatusSaved know to
+  // link the result back to this AR entry instead of treating it as a
+  // normal job-card invoice.
+  const handleCreateInvoiceFromAccount = (key) => {
+    const account = unpaidAccounts.find(a => a._key === key);
+    if (!account) return;
+    const presetEmail = account.email || clientWebsites[clientKeyFor(account.name)]?.email || "";
+    setInvoiceJob({
+      id: account.id,
+      title: account.name,
+      location: "",
+      calendarId: null,
+      checkInTime: null,
+      checkOutTime: null,
+      presetTaps: 1,
+      presetPricePerTap: account.amount,
+      presetEmail,
+      quickInvoice: true,
+      _arKey: key,
+    });
+  };
+
+  // Attaches a created invoice's URL back onto its originating AR entry so
+  // the row can show "View Invoice" afterward, instead of creating a
+  // duplicate entry the way a normal job-card invoice's onPaymentStatusSaved
+  // would (that path is for a *new* unpaid account, not updating one that
+  // already exists and is already open in the modal).
+  const updateARAccountInvoice = (key, invoiceUrl) => {
+    const account = unpaidAccounts.find(a => a._key === key);
+    if (!account) return;
+    const updated = { ...account, invoiceUrl };
+    setUnpaidAccounts(prev => {
+      const next = prev.map(a => a._key === key ? updated : a);
+      try { localStorage.setItem("techportal_unpaidAccounts", JSON.stringify(next)); } catch {}
+      return next;
+    });
+    saveARAccountRow(updated, true);
+    dbg("📄 Linked invoice to unpaid account: " + account.name);
   };
 
   // Distinct from handleMarkPaid: "Paid" is for real accounts that actually
@@ -2688,6 +2738,10 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
     saveClientWebsite(key, existing.name || cleanTitle, existing.website || "", existing.phone || "", email);
   };
   const handleInvoiceCreated = (jobId, invoiceUrl) => {
+    // An Unpaid Accounts entry has no real calendar job/day behind it —
+    // link the invoice back to that entry instead of the normal job-card
+    // bookkeeping below, none of which applies to it.
+    if (invoiceJob?._arKey) { updateARAccountInvoice(invoiceJob._arKey, invoiceUrl); return; }
     const nid = normalizeId(jobId);
     setInvoicedJobs((prev) => ({ ...prev, [jobId]: invoiceUrl }));
     setPending(nid + "__invoice", { status: "invoiced", extra: invoiceUrl });
@@ -2734,6 +2788,27 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
   // creates the Unpaid Accounts entry, using the invoice's own total when
   // available and falling back to asking if it wasn't set for some reason.
   const handlePaymentStatusSaved = (status, info) => {
+    // Invoicing from an existing Unpaid Accounts entry (handleCreateInvoiceFromAccount)
+    // — that entry already exists, so "pending" (still owed) needs no new
+    // account created, and "paid" should remove it the same way the
+    // page's own "✓ Paid" button does, since the tech just confirmed
+    // payment right inside the invoice modal.
+    if (invoiceJob?._arKey) {
+      if (status === "paid") {
+        const key = invoiceJob._arKey;
+        const account = unpaidAccounts.find(a => a._key === key);
+        if (account) {
+          setUnpaidAccounts(prev => {
+            const next = prev.filter(a => a._key !== key);
+            try { localStorage.setItem("techportal_unpaidAccounts", JSON.stringify(next)); } catch {}
+            return next;
+          });
+          saveARAccountRow({ ...account, paid: true }, true);
+          dbg("💳 Marked paid from invoice: " + account.name);
+        }
+      }
+      return;
+    }
     if (status !== "pending") return;
     const name = (info?.clientName || "Untitled").trim();
     const addAccount = (amount) => {
@@ -3268,6 +3343,9 @@ const Dashboard = forwardRef(function Dashboard({ user, accessToken, onLogout },
                   ),
                   React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
                     React.createElement("span", { style: styles.mileageVal }, "$" + a.amount.toFixed(2)),
+                    a.invoiceUrl
+                      ? React.createElement("a", { href: a.invoiceUrl, target: "_blank", rel: "noreferrer", onClick: (e) => e.stopPropagation(), style: { fontSize: 11, padding: "3px 8px", borderRadius: 6, background: "#EAF3DE", color: "#27500A", textDecoration: "none", fontWeight: 500 }, title: "Open the invoice" }, "📄 View Invoice")
+                      : React.createElement("button", { onClick: (e) => { e.stopPropagation(); handleCreateInvoiceFromAccount(key); }, style: { fontSize: 11, padding: "3px 8px", borderRadius: 6, background: "#F0F4FF", color: "#185FA5", border: "none", cursor: "pointer", fontWeight: 500 }, title: "Create a real Square/Sheets invoice" }, "📝 Create Invoice"),
                     React.createElement("button", { onClick: (e) => { e.stopPropagation(); handleOpenInvoicePrompt(key); }, style: { fontSize: 11, padding: "3px 8px", borderRadius: 6, background: "#185FA5", color: "#fff", border: "none", cursor: "pointer", fontWeight: 500 }, title: "Email an invoice" }, "✉️ Invoice"),
                     React.createElement("button", { onClick: (e) => { e.stopPropagation(); handleMarkPaid(key); }, style: { fontSize: 11, padding: "3px 8px", borderRadius: 6, background: "#27500A", color: "#fff", border: "none", cursor: "pointer", fontWeight: 500 }, title: "Mark as paid" }, "✓ Paid"),
                     React.createElement("button", { onClick: (e) => { e.stopPropagation(); handleDeleteUnpaidAccount(key); }, style: { fontSize: 14, color: "#c0392b", background: "none", border: "none", cursor: "pointer", padding: "2px 6px", fontWeight: 700, lineHeight: 1 }, title: "Delete this entry (not the same as paid)" }, "✕")

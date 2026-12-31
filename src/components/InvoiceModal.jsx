@@ -42,11 +42,15 @@ export default function InvoiceModal({ job, accessToken, onClose, onInvoiceCreat
   // guessed/pre-filled — this app has no reliable per-client rate (a
   // negotiated rate can differ from list pricing), so that one field
   // still needs a quick manual entry rather than risking an invoice for
-  // the wrong amount.
+  // the wrong amount. job.presetPricePerTap is the one exception: it's set
+  // only when creating an invoice from an existing Unpaid Accounts entry
+  // (job.presetTaps is forced to 1 alongside it), where the "price" isn't
+  // guessed either — it's the exact amount the tech already entered for
+  // this specific job, just reused instead of re-typed.
   const [step, setStep] = useState(job.quickInvoice ? "details" : "type");
   const [invoiceType, setInvoiceType] = useState(job.quickInvoice ? "sheets" : null);
   const [taps, setTaps] = useState(job.presetTaps != null ? String(job.presetTaps) : "");
-  const [pricePerTap, setPricePerTap] = useState("");
+  const [pricePerTap, setPricePerTap] = useState(job.presetPricePerTap != null ? String(job.presetPricePerTap) : "");
   const [clientName, setClientName] = useState(job.title || "");
   const [searchQuery, setSearchQuery] = useState(job.title || "");
   const [searchResults, setSearchResults] = useState([]);
