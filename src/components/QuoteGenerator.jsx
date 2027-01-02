@@ -322,6 +322,51 @@ export default function QuoteGenerator({ accessToken, onClose }) {
     fetch("/api/quote-leads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => {});
   };
 
+  // Same calendar useCalendarJobs.js pulls jobs from in Dashboard.jsx — kept
+  // in sync by hand, same duplication precedent as the pricing math below.
+  const BEER_LINE_CAL_ID = "f2nn520vkuublps8kegfbg45ts@group.calendar.google.com";
+
+  function formatBookingLabel(lead) {
+    const [y, m, d] = lead.bookingDate.split("-").map(Number);
+    const [h, min] = lead.bookingTime.split(":").map(Number);
+    const local = new Date(y, m - 1, d, h, min);
+    return local.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }) +
+      " at " + local.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  }
+
+  // A booking lead is never auto-added to the calendar (api/quote-lead.js
+  // only ever logs it as a pending lead, same as any other) — this is the
+  // one explicit confirm step that actually creates the real event, using
+  // the tech's own already-authenticated accessToken (the anonymous website
+  // visitor who submitted it has none). A plain 1-hour placeholder — same
+  // as any other job, adjust the end time directly in Calendar if a
+  // particular visit runs long.
+  const confirmBooking = async (lead) => {
+    if (!window.confirm("Add " + lead.name + " to your calendar for " + formatBookingLabel(lead) + "?")) return;
+    try {
+      const [y, m, d] = lead.bookingDate.split("-").map(Number);
+      const [h, min] = lead.bookingTime.split(":").map(Number);
+      const start = new Date(y, m - 1, d, h, min);
+      const end = new Date(start.getTime() + 60 * 60 * 1000);
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const r = await fetch("https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(BEER_LINE_CAL_ID) + "/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessToken },
+        body: JSON.stringify({
+          summary: lead.name,
+          location: lead.address || undefined,
+          description: [lead.email, lead.phone, lead.notes].filter(Boolean).join("\n") || undefined,
+          start: { dateTime: start.toISOString(), timeZone },
+          end: { dateTime: end.toISOString(), timeZone },
+        }),
+      });
+      if (!r.ok) throw new Error("Calendar create failed (" + r.status + ")");
+      dismissLead(lead.id);
+    } catch (e) {
+      alert("Couldn't add to calendar: " + e.message);
+    }
+  };
+
   const geocode = async (address) => {
     const r = await fetch("/api/geocode?" + new URLSearchParams({ address }));
     const data = await r.json();
@@ -429,19 +474,25 @@ export default function QuoteGenerator({ accessToken, onClose }) {
                     React.createElement("div", { style: { flex: 1, minWidth: 0 } },
                       React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
                         React.createElement("span", { style: styles.savedName }, lead.name),
-                        React.createElement("span", { style: lead.quote ? styles.tagQuote : styles.tagMessage }, lead.quote ? "Quote" : "Message"),
+                        React.createElement("span", { style: lead.kind === "booking" ? styles.tagBooking : lead.quote ? styles.tagQuote : styles.tagMessage }, lead.kind === "booking" ? "📅 Booking" : lead.quote ? "Quote" : "Message"),
                         lead.draftReply && React.createElement("span", { style: styles.tagDraft, title: "An AI-drafted reply is ready to review" }, "✍️ Draft ready")
                       ),
                       React.createElement("div", { style: styles.savedSub }, [lead.email, lead.phone].filter(Boolean).join(" · ") || "No contact info"),
-                      // Quote requests show the computed price; general
-                      // inquiries (e.g. Contact Us — no address/taps to
-                      // price from) have no quote, so the message itself is
-                      // the main content.
+                      // Booking requests lead with the requested date/time
+                      // (the whole point of this lead type) — quote
+                      // requests show the computed price; general inquiries
+                      // (e.g. Contact Us — no address/taps to price from)
+                      // have no quote, so the message itself is the main
+                      // content.
+                      lead.kind === "booking"
+                        ? React.createElement("div", { style: styles.savedSub }, "Requested: " + formatBookingLabel(lead) + (lead.address ? " · " + lead.address : ""))
+                        : null,
                       lead.quote
                         ? React.createElement("div", { style: styles.savedSub }, lead.quote.taps + " taps · " + lead.quote.matchedAddress + " · " + fmt(lead.quote.total))
                         : null,
                       lead.notes && React.createElement("div", { style: styles.savedSub }, lead.notes)
                     ),
+                    lead.kind === "booking" && React.createElement("button", { style: styles.iconBtn, title: "Confirm & add to calendar", onClick: () => confirmBooking(lead) }, "📅"),
                     React.createElement("button", { style: styles.iconBtn, title: "Use this lead", onClick: () => useLead(lead) }, "➡️"),
                     React.createElement("button", { style: { ...styles.iconBtn, color: "#A32D2D" }, title: "Dismiss", onClick: () => dismissLead(lead.id) }, "🗑")
                   ))
@@ -607,6 +658,7 @@ const styles = {
   savedName: { fontSize: 13, fontWeight: 600, color: "#1a1a1a" },
   tagQuote: { fontSize: 10, fontWeight: 700, color: "#185FA5", background: "#eef4fb", padding: "1px 6px", borderRadius: 8 },
   tagMessage: { fontSize: 10, fontWeight: 700, color: "#6b5b1e", background: "#fbf3df", padding: "1px 6px", borderRadius: 8 },
+  tagBooking: { fontSize: 10, fontWeight: 700, color: "#27500A", background: "#EAF3DE", padding: "1px 6px", borderRadius: 8 },
   tagDraft: { fontSize: 10, fontWeight: 700, color: "#1e7a46", background: "#eefaf2", padding: "1px 6px", borderRadius: 8 },
   savedSub: { fontSize: 11, color: "#888", marginTop: 2 },
   iconBtn: { fontSize: 15, background: "none", border: "none", cursor: "pointer", padding: "4px 6px", color: "#185FA5" },
